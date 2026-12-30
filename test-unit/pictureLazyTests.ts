@@ -2,6 +2,7 @@ import * as Chai from "chai";
 import * as TypeMoq from "typemoq";
 import {suite, test} from "@testdeck/mocha";
 
+import MockFile from "./utilities/testFile";
 import TestStream from "./utilities/testStream";
 import {IFileAbstraction} from "../src/fileAbstraction";
 import {ByteVector, StringType} from "../src/byteVector";
@@ -222,6 +223,15 @@ const assert = Chai.assert;
             "image/jpeg",
             PictureType.FrontCover
         );
+    }
+
+    @test
+    public fromFile_incompletePictureFailsToLoad() {
+        const file = MockFile.getFileAbstraction(ByteVector.fromSize(3));
+        const picture = PictureLazy.fromFile(file, 1, 3);
+
+        assert.throws(() => picture.load());
+        assert.isFalse(picture.isLoaded);
     }
 
     @test

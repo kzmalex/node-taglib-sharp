@@ -70,11 +70,9 @@ export default class TestStream implements IStream {
             throw new Error("Invalid operation: this stream is a read-only stream");
         }
 
-        const bufferStart = bufferOffset;
-        const bufferEnd = bufferOffset + length;
-        const bytesToWrite = buffer.subarray(bufferStart, bufferEnd);
+        const bytesToWrite = buffer.subarray(bufferOffset, length);
         this._data.splice(this._position, bytesToWrite.length, bytesToWrite);
-        this._position = bufferOffset + bytesToWrite.length;
+        this._position += bytesToWrite.length;
 
         return bytesToWrite.length;
     }

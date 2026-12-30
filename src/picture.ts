@@ -596,18 +596,9 @@ export class PictureLazy implements IPicture, ILazy {
                 stream = this._file.readStream;
                 stream.seek(this._streamOffset, SeekOrigin.Begin);
 
-                let count = 0;
-                let read = 0;
-                let needed = this._streamSize;
-                const buffer = new Uint8Array(needed);
-
-                do {
-                    count = stream.read(buffer, read, needed);
-                    read += count;
-                    needed -= count;
-                } while (needed > 0 && count !== 0);
-
-                this._data = ByteVector.fromByteArray(buffer, read).toByteVector();
+                const buffer = new Uint8Array(this._streamSize);
+                FileUtils.readExactly(stream, buffer);
+                this._data = ByteVector.fromByteArray(buffer);
             } else {
                 // Picture length was not defined, read entire stream as the data
                 stream = this._file.readStream;
@@ -619,8 +610,8 @@ export class PictureLazy implements IPicture, ILazy {
             if (stream && this._file) {
                 this._file.closeStream(stream);
             }
-            this._file = undefined;
         }
+        this._file = undefined;
 
         // Retrieve remaining properties from data (if required)
         if (!this._mimeType) {

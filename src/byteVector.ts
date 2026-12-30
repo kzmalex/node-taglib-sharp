@@ -2,7 +2,7 @@ import * as IConv from "iconv-lite";
 import * as fs from "fs";
 import {IFileAbstraction} from "./fileAbstraction";
 import {IStream} from "./stream";
-import {Guards, NumberUtils} from "./utils";
+import {FileUtils, Guards, NumberUtils} from "./utils";
 
 /**
  * @summary Specifies the text encoding used when converting betweenInclusive a string and a
@@ -349,9 +349,11 @@ export class ByteVector {
         Guards.truthy(abstraction, "abstraction");
 
         const stream = abstraction.readStream;
-        const output = this.fromInternalStream(stream);
-        abstraction.closeStream(stream);
-        return output;
+        try {
+            return this.fromInternalStream(stream);
+        } finally {
+            abstraction.closeStream(stream);
+        }
     }
 
     /**
@@ -376,22 +378,11 @@ export class ByteVector {
      * @param stream TagLibSharp-node internal stream object
      */
     public static fromInternalStream(stream: IStream): ByteVector {
-        // @TODO: Validate how much memory is used vs doing a concatenate
         Guards.truthy(stream, "stream");
 
-        const vector = ByteVector.empty();
-        const bytes = new Uint8Array(4096);
-        while (true) {
-            const bytesRead = stream.read(bytes, 0, bytes.length);
-            if (bytesRead < bytes.length) {
-                vector.addByteArray(bytes, bytesRead);
-                break;
-            } else {
-                vector.addByteArray(bytes);
-            }
-        }
-
-        return vector;
+        const bytes = new Uint8Array(Math.max(0, stream.length - stream.position));
+        FileUtils.readExactly(stream, bytes);
+        return ByteVector.fromByteArray(bytes);
     }
 
     /**

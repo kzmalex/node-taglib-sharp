@@ -505,6 +505,28 @@ import {Testers} from "./utilities/testers";
     }
 
     @test
+    public insert_growingByOneByteMovesDataInBlocks() {
+        const testAction = (f: TestFile, data: ByteVector) => {
+            const prefix = ByteVector.fromByte(0x01);
+            const expected = ByteVector.concatenate(prefix, data);
+            f.mode = FileAccessMode.Write;
+            const stream = <TestStream> f.stream;
+            const read = stream.read.bind(stream);
+            let reads = 0;
+            stream.read = (buffer, offset, length) => {
+                reads++;
+                return read(buffer, offset, length);
+            };
+
+            f.insert(prefix, 0);
+
+            Testers.bvEqual(stream.data, expected);
+            assert.isAtMost(reads, Math.ceil(this.length3 / File.bufferSize));
+        };
+        this.testWithMemoryStream(testAction, this.length3);
+    }
+
+    @test
     public markAsCorrupt_fileBecomesCorrupt() {
         const testAction = (f: TestFile) => {
             // Act

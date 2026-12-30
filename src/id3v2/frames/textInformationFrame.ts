@@ -164,7 +164,8 @@ export class TextInformationFrame extends Frame {
      */
     protected _rawVersion: number;
     /**
-     * Decoded text contained in the current instance.
+     * Decoded text contained in the current instance, or `undefined` if the raw data has
+     * not yet been parsed.
      * @protected
      */
     protected _textFields: string[] = [];
@@ -250,6 +251,7 @@ export class TextInformationFrame extends Frame {
      */
     public set text(value: string[]) {
         this.parseRawData();
+        this._rawData = undefined;
         this._textFields = value ? value.slice() : [];
     }
 
@@ -292,8 +294,9 @@ export class TextInformationFrame extends Frame {
 
     /** @inheritDoc */
     public clone(): Frame {
-        const frame = TextInformationFrame.fromIdentifier(this.frameId, this._encoding);
-        frame._textFields = this._textFields.slice();
+        const frame = new TextInformationFrame(this.header.createHeaderForCopy());
+        frame._encoding = this._encoding;
+        frame._textFields = this._textFields?.slice();
         if (this._rawData) {
             frame._rawData = this._rawData.toByteVector();
         }
@@ -310,7 +313,7 @@ export class TextInformationFrame extends Frame {
     public render(version: number): ByteVector {
         Guards.byte(version, "version");
 
-        if (version !== 3 || this.frameId !== FrameIdentifiers.TDRC) {
+        if (version !== 3 || this.frameId !== FrameIdentifiers.TDRC || this.header.canRenderOriginalId(version)) {
             return super.render(version);
         }
 
@@ -353,8 +356,9 @@ export class TextInformationFrame extends Frame {
 
     /** @inheritDoc */
     protected parseFields(data: ByteVector, version: number): void {
-        this._rawData = data;
+        this._rawData = data.toByteVector();
         this._rawVersion = version;
+        this._textFields = undefined;
     }
 
     /**
@@ -365,12 +369,11 @@ export class TextInformationFrame extends Frame {
      * actually parse the data.
      */
     protected parseRawData(): void {
-        if (!this._rawData) {
+        if (this._textFields) {
             return;
         }
 
         const data = this._rawData;
-        this._rawData = undefined;
 
         // Read the string data type (first byte of the field data)
         this._encoding = data.get(0);
@@ -382,7 +385,7 @@ export class TextInformationFrame extends Frame {
             // TCON on ID3v2.4 is encoded as a separate field for each genre. Fields can either be
             // the old numeric ID3v1 genres (no parenthesis) or free text. RX/CR can also be used.
             // This way is **much** better...
-            const genres = data.subarray(1).toStrings(this._encoding);
+            const genres = this.getOriginalTextValues();
             const textGenres = genres.map((g) => {
                 switch (g) {
                     case TextInformationFrame.COVER_ABBREV:
@@ -396,7 +399,12 @@ export class TextInformationFrame extends Frame {
             });
             fieldList.push(...textGenres);
         } else if (this._rawVersion > 3 || this.frameId === FrameIdentifiers.TXXX) {
-            fieldList.push(...data.subarray(1).toStrings(this._encoding));
+            fieldList.push(...this.getOriginalTextValues());
+
+            // Let the renderer supply the missing delimiter after a TXXX description.
+            if (this.frameId === FrameIdentifiers.TXXX && data.offsetFind(delim, 1, delim.length) < 0) {
+                this._rawData = undefined;
+            }
         } else if (data.length > 1 && !data.containsAt(delim, 1)) {
             let value = data.subarray(1).toString(this._encoding);
 
@@ -460,18 +468,27 @@ export class TextInformationFrame extends Frame {
 
     /** @inheritDoc */
     protected renderFields(version: number): ByteVector {
-        if (this._rawData && this._rawVersion === version) {
+        if (this._rawData && this._rawVersion === version && !Id3v2Settings.forceDefaultEncoding
+            && (!this._textFields || this._encoding === this._rawData.get(0))) {
             return this._rawData;
         }
 
         const encoding = TextInformationFrame.correctEncoding(this.textEncoding, version);
+        const changeEncodingOnly = this._rawData && this._rawVersion === version;
         const v = ByteVector.empty();
         let text = this._textFields;
 
         v.addByte(encoding);
 
-        // Pre-process ID3v2.4 TCON frames
-        if (version > 3 && this.frameId === FrameIdentifiers.TCON) {
+        if (changeEncodingOnly) {
+            const originalEncoding = this._rawData.get(0);
+            if (originalEncoding === encoding) {
+                return this._rawData;
+            }
+
+            // The parsed values can omit text after a null separator in ID3v2.3.
+            text = this.getOriginalTextValues();
+        } else if (version > 3 && this.frameId === FrameIdentifiers.TCON) {
             // For ID3v2.4, we should encode any genres that can be numeric as numeric by
             // themselves. This then gets encoded the same as any other ID3v2.4 text frame (ie,
             // with delimiters in between values)
@@ -493,7 +510,7 @@ export class TextInformationFrame extends Frame {
 
         // Main processing
         const isTxxx = this.frameId === FrameIdentifiers.TXXX;
-        if (version > 3 || isTxxx) {
+        if (version > 3 || isTxxx || changeEncodingOnly) {
             if (isTxxx) {
                 if (text.length === 0) {
                     text = [null, null];
@@ -558,6 +575,33 @@ export class TextInformationFrame extends Frame {
     }
 
     // #endregion
+
+    private getOriginalTextValues(): string[] {
+        const encoding = this._rawData.get(0);
+        const data = this._rawData.subarray(1);
+        if (encoding !== StringType.UTF16) {
+            return data.toString(encoding).split("\x00");
+        }
+
+        // The byte order mark may occur only on the first nonempty value.
+        const delimiter = ByteVector.getTextDelimiter(encoding);
+        const fields = data.split(delimiter, delimiter.length);
+        if (data.endsWith(delimiter)) {
+            fields.push(ByteVector.empty());
+        }
+        let byteOrder = StringType.UTF16BE;
+        return fields.map(field => {
+            if (field.length >= 2) {
+                const marker = field.toUshort();
+                if (marker === 0xFFFE) {
+                    byteOrder = StringType.UTF16LE;
+                } else if (marker === 0xFEFF) {
+                    byteOrder = StringType.UTF16BE;
+                }
+            }
+            return field.toString(byteOrder);
+        });
+    }
 
     private parseTconAsStandardNumeric(field: string): string[]|undefined {
         // Don't even bother setting up the state machine if we aren't starting with an opening
@@ -793,7 +837,7 @@ export class UserTextInformationFrame extends TextInformationFrame {
     /** @inheritDoc */
     public clone(): Frame {
         const frame = UserTextInformationFrame.fromDescription(undefined, this._encoding);
-        frame._textFields = this._textFields.slice();
+        frame._textFields = this._textFields?.slice();
         if (this._rawData) {
             frame._rawData = this._rawData.toByteVector();
         }

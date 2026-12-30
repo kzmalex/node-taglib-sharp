@@ -8,6 +8,15 @@ export class CorruptFileError extends Error {
 }
 
 /**
+ * Error class that indicates writing a tag could result in data loss.
+ */
+export class UnsafeTagWriteError extends Error {
+    public constructor(msg?: string) {
+        super(msg);
+    }
+}
+
+/**
  * Error class that indicates a piece of functionality is not implemented in the current version.
  */
 export class NotImplementedError extends Error {

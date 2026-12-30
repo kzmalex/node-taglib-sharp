@@ -8,10 +8,13 @@ import FlacStreamHeader from "../../src/flac/flacStreamHeader";
 import FlacTag from "../../src/flac/flacTag";
 import Id3v1Tag from "../../src/id3v1/id3v1Tag";
 import Id3v2Tag from "../../src/id3v2/id3v2Tag";
+import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
 import XiphComment from "../../src/xiph/xiphComment";
 import XiphPicture from "../../src/xiph/xiphPicture";
 import {default as TestFile} from "../utilities/testFile";
 import {ByteVector, StringType} from "../../src/byteVector";
+import {UnsafeTagWriteError} from "../../src/errors";
+import {FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
 import {FileAccessMode, ReadStyle} from "../../src/file";
 import {IFileAbstraction} from "../../src/fileAbstraction";
 import {Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
@@ -588,6 +591,23 @@ import {Picture} from "../../src";
     }
 
     // SAVE ////////////////////////////////////////////////////////////////
+    @test
+    public save_incompleteId3v2Object_preservesFlacMetadata() {
+        // Arrange
+        const tag = Flac_File_ConstructorTests.getId3v2Tag(false);
+        const missingDelimiter = ByteVector.fromByteArray([StringType.Latin1, 0x00, 0x00, 0x41, 0x42]);
+        tag.addFrame(UnknownFrame.fromData(FrameIdentifiers.GEOB, missingDelimiter));
+        const picture = Flac_File_ConstructorTests.getPictureBlock();
+        const bytes = ByteVector.concatenate(tag.render(), Flac_File_ConstructorTests.getBasicFile([picture]));
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new FlacFile(source, ReadStyle.None);
+        file.getTag(TagTypes.Xiph, true).title = "Changed";
+
+        // Act / Assert
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
+    }
+
     @test
     public save_noTagsOriginally_noTagsStored() {
         // Arrange

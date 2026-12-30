@@ -1,6 +1,6 @@
 import Id3v2Settings from "../id3v2Settings";
 import {ByteVector, StringType} from "../../byteVector";
-import {CorruptFileError} from "../../errors";
+import {CorruptFileError, UnsafeTagWriteError} from "../../errors";
 import {IFileAbstraction} from "../../fileAbstraction";
 import {Frame, FrameClassType} from "./frame";
 import {Id3v2FrameHeader} from "./frameHeader";
@@ -16,6 +16,7 @@ export default class AttachmentFrame extends Frame implements IPicture {
     private _description: string;
     private _encoding: StringType = Id3v2Settings.defaultEncoding;
     private _filename: string;
+    private _isIncomplete: boolean = false;
     private _mimeType: string;
     private _rawData: ByteVector;
     private _rawPicture: IPicture;
@@ -243,6 +244,7 @@ export default class AttachmentFrame extends Frame implements IPicture {
         frame._description = this._description;
         frame._encoding = this._encoding;
         frame._filename = this._filename;
+        frame._isIncomplete = this._isIncomplete;
         frame._mimeType = this._mimeType;
         frame._rawData = this._rawData;
         frame._rawPicture = this._rawPicture;
@@ -307,6 +309,10 @@ export default class AttachmentFrame extends Frame implements IPicture {
     protected renderFields(version: number): ByteVector {
         this.parseFromRaw();
 
+        if (this._isIncomplete) {
+            throw new UnsafeTagWriteError(`Could not read the entire ID3v2 ${this.frameId} frame`);
+        }
+
         const encoding = AttachmentFrame.correctEncoding(this.textEncoding, version);
         let data;
 
@@ -366,11 +372,15 @@ export default class AttachmentFrame extends Frame implements IPicture {
     }
 
     private parseFromRawData(shouldRunFieldData: boolean): void {
-        // Indicate raw data has been processed
+        // Keep readable fields available, but only allow a save after locating the attachment data.
+        this._isIncomplete = true;
         const data = shouldRunFieldData
             ? super.fieldData(this._rawData, 0, this._rawVersion, false)
             : this._rawData;
         this._rawData = undefined;
+        if (data.length < 5) {
+            return;
+        }
 
         // Determine encoding
         this._encoding = data.get(0);
@@ -387,7 +397,7 @@ export default class AttachmentFrame extends Frame implements IPicture {
                 // Description        <text string according to encoding> $00 (00)
                 // Picture data       <binary data>
                 const mimeTypeEndIndex = data.offsetFind(ByteVector.getTextDelimiter(StringType.Latin1), 1);
-                if (mimeTypeEndIndex < 0) {
+                if (mimeTypeEndIndex < 0 || mimeTypeEndIndex + 1 >= data.length) {
                     return;
                 }
                 const mimeTypeLength = mimeTypeEndIndex - 1;
@@ -438,11 +448,17 @@ export default class AttachmentFrame extends Frame implements IPicture {
                 .toString(StringType.Latin1);
 
             const filenameEndIndex = data.offsetFind(delim, mimeTypeEndIndex + 1, delim.length);
+            if (filenameEndIndex < 0) {
+                return;
+            }
             const filenameLength = filenameEndIndex - mimeTypeEndIndex - 1;
             this._filename = data.subarray(mimeTypeEndIndex + 1, filenameLength)
                 .toString(this._encoding);
 
             descriptionEndIndex = data.offsetFind(delim, filenameEndIndex + delim.length, delim.length);
+            if (descriptionEndIndex < 0) {
+                return;
+            }
             const descriptionLength = descriptionEndIndex - filenameEndIndex - delim.length;
             this._description = data.subarray(filenameEndIndex + delim.length, descriptionLength)
                 .toString(this._encoding);
@@ -453,6 +469,7 @@ export default class AttachmentFrame extends Frame implements IPicture {
             // Unsupported
             throw new Error("Unsupported: AttachmentFrame cannot be used for frame IDs other than GEOB or APIC");
         }
+        this._isIncomplete = false;
     }
 
     private parseFromRawPicture(): void {

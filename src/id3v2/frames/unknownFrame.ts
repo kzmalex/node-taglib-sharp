@@ -75,7 +75,9 @@ export default class UnknownFrame extends Frame {
 
     /** @inheritDoc */
     public clone(): Frame {
-        return UnknownFrame.fromData(this.header.frameId, this.data);
+        const frame = new UnknownFrame(this.header.createHeaderForCopy());
+        frame.data = this.data?.toByteVector();
+        return frame;
     }
 
     /** @inheritDoc */

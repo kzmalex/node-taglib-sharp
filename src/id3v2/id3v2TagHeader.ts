@@ -126,9 +126,19 @@ export class Id3v2TagHeader {
     }
 
     /**
+     * Gets the major version stored in the current instance without applying
+     * {@link Id3v2Settings.forceDefaultVersion}.
+     * @internal
+     */
+    public get storedMajorVersion(): number { return this._majorVersion; }
+
+    /**
      * Gets the major version of the tag described by the current instance.
      */
     public get majorVersion(): number {
+        if (this._majorVersion === 4 && NumberUtils.hasFlag(this._flags, Id3v2TagHeaderFlags.FooterPresent)) {
+            return 4;
+        }
         return this._majorVersion === 0 || Id3v2Settings.forceDefaultVersion
             ? Id3v2Settings.defaultVersion
             : this._majorVersion;

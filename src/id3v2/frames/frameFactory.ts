@@ -19,7 +19,7 @@ import {RelativeVolumeFrame} from "./relativeVolumeFrame";
 import {SynchronizedLyricsFrame} from "./synchronizedLyricsFrame";
 import {TextInformationFrame, UserTextInformationFrame} from "./textInformationFrame";
 import {UrlLinkFrame, UserUrlLinkFrame} from "./urlLinkFrame";
-import {Guards, NumberUtils} from "../../utils";
+import {Guards} from "../../utils";
 
 /**
  * Type shortcut for a method that returns a {@link Frame}.
@@ -72,7 +72,8 @@ export class Id3v2FrameFactory {
      *     frame begins. After reading, the offset where the next frame can be read is returned in
      *     the `offset` property of the returned object
      * @param version ID3v2 version the frame is encoded with. Must be unsigned 8-bit int
-     * @param alreadyUnsynced Whether or not the entire tag has already been unsynchronized
+     * @param alreadyUnsynced Whether the entire tag has already been resynchronized
+     * @param tagEnd First byte after the tag, relative to the start of the data or file
      * @returns
      *     Undefined is returned if there are no more frames to read.
      *     Object is returned if a frame was found. Object has the following properties:
@@ -85,7 +86,8 @@ export class Id3v2FrameFactory {
         file: File,
         offset: number,
         version: number,
-        alreadyUnsynced: boolean
+        alreadyUnsynced: boolean,
+        tagEnd?: number
     ): {frame: Frame, offset: number} {
         Guards.uint(offset, "offset");
         Guards.byte(version, "version");
@@ -97,9 +99,10 @@ export class Id3v2FrameFactory {
             throw new Error("Argument exception: data or file must be provided");
         }
 
+        const end = tagEnd ?? data?.length ?? file.length;
         if (!data) {
             file.seek(offset);
-            data = file.readBlock(frameHeaderSize);
+            data = file.readBlock(Math.min(frameHeaderSize, end - offset));
         } else {
             file = undefined;
             position = offset;
@@ -110,71 +113,58 @@ export class Id3v2FrameFactory {
             return undefined;
         }
 
+        if (data.length - position < frameHeaderSize) {
+            throw new CorruptFileError("Incomplete ID3v2 frame header");
+        }
+
         const header = Id3v2FrameHeader.fromData(data.subarray(position, frameHeaderSize), version);
         const frameStartIndex = offset + frameHeaderSize;
-        const frameEndIndex = offset + header.frameSize + frameHeaderSize;
-        const frameSize = frameEndIndex - frameStartIndex;
+        const frameEndIndex = frameStartIndex + header.frameSize;
+        if (frameEndIndex > end) {
+            throw new CorruptFileError(`Frame ${header.frameId} extends beyond the ID3v2 tag`);
+        }
 
-        // Illegal frames are filtered out when creating the frame header
-
-        // Mark the frame as unsynchronized if the entire tag is already unsynchronized
+        // Resynchronizing the frame again could remove bytes from its contents.
         if (alreadyUnsynced) {
             header.flags &= ~Id3v2FrameFlags.Unsynchronized;
         }
 
-        // TODO: Support compression
-        if (NumberUtils.hasFlag(header.flags, Id3v2FrameFlags.Compression)) {
-            throw new NotImplementedError("Compression is not supported");
+        // Try to find a custom creator
+        for (const creator of this.CUSTOM_FRAME_CREATORS) {
+            // @TODO: If we're reading from a file, data will only ever contain the header
+            const frame = creator(data, position, header, version);
+            if (frame) {
+                return {
+                    frame: frame,
+                    offset: frameEndIndex
+                };
+            }
         }
 
-        // TODO: Support encryption
-        if (NumberUtils.hasFlag(header.flags, Id3v2FrameFlags.Encryption)) {
-            throw new NotImplementedError("Encryption is not supported");
+        // Lazy object loading handling
+        if (file) {
+            // Attached picture (frames 4.14)
+            // General encapsulated object (frames 4.15)
+            // TODO: Make lazy loading optional
+            if (header.frameId === FrameIdentifiers.APIC || header.frameId === FrameIdentifiers.GEOB) {
+                return {
+                    frame: AttachmentFrame.fromFile(
+                        file.fileAbstraction,
+                        header,
+                        frameStartIndex,
+                        header.frameSize,
+                        version
+                    ),
+                    offset: frameEndIndex
+                };
+            }
+
+            // Read remaining part of the frame for the non-lazy Frame
+            file.seek(frameStartIndex);
+            data = ByteVector.concatenate(data, file.readBlock(header.frameSize));
         }
 
         try {
-            // Try to find a custom creator
-            for (const creator of this.CUSTOM_FRAME_CREATORS) {
-                // @TODO: If we're reading from a file, data will only ever contain the header
-                const frame = creator(data, position, header, version);
-                if (frame) {
-                    return {
-                        frame: frame,
-                        offset: frameEndIndex
-                    };
-                }
-            }
-
-            // This is where things get necessarily nasty. Here we determine which frame subclass (or
-            // if none is found, simply a frame) based on the frame ID. Since there are a lot of
-            // possibilities, that means a lot of if statements.
-
-            // Lazy object loading handling
-            if (file) {
-                // Attached picture (frames 4.14)
-                // General encapsulated object (frames 4.15)
-                // TODO: Make lazy loading optional
-                if (header.frameId === FrameIdentifiers.APIC || header.frameId === FrameIdentifiers.GEOB) {
-                    return {
-                        frame: AttachmentFrame.fromFile(
-                            file.fileAbstraction,
-                            header,
-                            frameStartIndex,
-                            frameSize,
-                            version
-                        ),
-                        offset: frameEndIndex
-                    };
-                }
-
-                // Read remaining part of the frame for the non-lazy Frame
-                file.seek(frameStartIndex);
-                data = ByteVector.concatenate(
-                    data,
-                    file.readBlock(frameSize)
-                );
-            }
-
             let func: FrameCreator;
             if (header.frameId === FrameIdentifiers.TXXX) {
                 // User text identification frame
@@ -238,11 +228,7 @@ export class Id3v2FrameFactory {
                 throw e;
             }
 
-            // Other exceptions will just mean we ignore the frame
-            return {
-                frame: undefined,
-                offset: frameEndIndex
-            };
+            throw new CorruptFileError(`Could not decode ID3v2 frame ${header.frameId}: ${e}`);
         }
     }
 }

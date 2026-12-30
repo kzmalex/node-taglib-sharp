@@ -118,6 +118,10 @@ export default class FlacFile extends File implements ISandwichFile {
     public save(): void {
         this.preSave();
 
+        // A picture may not be read until rendering. Finish both tags before writing the FLAC metadata.
+        const endTagBytes = this._tag.endTag.render();
+        const startTagBytes = this._tag.startTag.render();
+
         this.mode = FileAccessMode.Write;
         try {
             // Step 0) Store the old metadata start and stop
@@ -173,12 +177,10 @@ export default class FlacFile extends File implements ISandwichFile {
             this._mediaEndPosition += mediaEndDifference;
 
             // Step 6) Write out the tags at the end of the file
-            const endTagBytes = this._tag.endTag.render();
             const endBytesToRemove = this.length - this._mediaEndPosition;
             this.insert(endTagBytes, this._mediaEndPosition, endBytesToRemove);
 
             // Step 7) Write out the tags at the start of the file
-            const startTagBytes = this._tag.startTag.render();
             this.insert(startTagBytes, 0, this._mediaStartPosition);
 
             // Step 8) Calculate new start and end positions, update block positions

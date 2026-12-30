@@ -14,9 +14,10 @@ import UniqueFileIdentifierFrame from "../../src/id3v2/frames/uniqueFileIdentifi
 import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
 import UnsynchronizedLyricsFrame from "../../src/id3v2/frames/unsynchronizedLyricsFrame";
 import {ByteVector, StringType} from "../../src/byteVector";
+import {NotSupportedError, UnsafeTagWriteError} from "../../src/errors";
 import {File, ReadStyle} from "../../src/file";
 import {FrameClassType} from "../../src/id3v2/frames/frame";
-import {Id3v2FrameFlags} from "../../src/id3v2/frames/frameHeader";
+import {Id3v2FrameFlags, Id3v2FrameHeader} from "../../src/id3v2/frames/frameHeader";
 import {FrameIdentifier, FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
 import {Id3v2TagHeader, Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
 import {IPicture} from "../../src/picture";
@@ -33,6 +34,21 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
         flags,
         SyncData.fromUint(tagSize)
     );
+}
+
+const getTestV3Frame = (id: string, ... fields: Array<ByteVector|number>): ByteVector => {
+    const data = ByteVector.concatenate(... fields);
+    return ByteVector.concatenate(
+        ByteVector.fromString(id, StringType.Latin1),
+        ByteVector.fromUint(data.length),
+        0x00, 0x00,
+        data
+    );
+}
+
+const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
+    const data = ByteVector.concatenate(... frames, 0x00); // Padding at end of tag
+    return ByteVector.concatenate(getTestTagHeader(3, Id3v2TagHeaderFlags.None, data.length), data);
 }
 
 @suite class Id3v2_Tag_ConstructorTests {
@@ -126,6 +142,23 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
     }
 
     @test
+    public fromData_frameAfterPadding_preventsDiscardingFrame() {
+        // Arrange
+        const frame = PlayCountFrame.fromEmpty().render(4);
+        const data = ByteVector.concatenate(
+            getTestTagHeader(4, Id3v2TagHeaderFlags.None, frame.length + 4),
+            ByteVector.fromSize(4),
+            frame
+        );
+
+        // Act
+        const tag = Id3v2Tag.fromData(data);
+
+        // Assert
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
     public fromData_extendedHeader() {
         // Arrange
         const frame1 = PlayCountFrame.fromEmpty().render(4);
@@ -209,6 +242,37 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
         // Assert
         assert.isOk(output);
         assert.strictEqual(output.tagTypes, TagTypes.Id3v2);
+    }
+
+    @test
+    public fromFileStart_frameExceedsTag_doesNotReadAudioAsTagData() {
+        // Arrange
+        const tagSize = 1024;
+        const header = getTestTagHeader(4, Id3v2TagHeaderFlags.None, tagSize);
+        const frame = new Id3v2FrameHeader(FrameIdentifiers.TIT2, Id3v2FrameFlags.None, tagSize);
+        const file = TestFile.getFile(ByteVector.concatenate(header, frame.render(4), ByteVector.fromSize(tagSize)));
+
+        // Act
+        const tag = Id3v2Tag.fromFileStart(file, 0, ReadStyle.None);
+
+        // Assert
+        assert.isAtMost(file.position, header.length + tagSize);
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
+    public fromFileStart_frameReadFails_propagatesReadError() {
+        // Arrange
+        const header = getTestTagHeader(4, Id3v2TagHeaderFlags.None, 1024);
+        const frame = new Id3v2FrameHeader(FrameIdentifiers.PCNT, Id3v2FrameFlags.None, 4);
+        const blocks = [header, frame.render(4)];
+        const file = TypeMoq.Mock.ofType<File>();
+        file.setup((f) => f.length).returns(() => header.length + 1024);
+        file.setup((f) => f.readBlock(header.length)).returns(() => blocks.shift());
+        file.setup((f) => f.readBlock(frame.frameSize)).throws(new Error("Read failed"));
+
+        // Act / Assert
+        assert.throws(() => Id3v2Tag.fromFileStart(file.object, 0, ReadStyle.None), /Read failed/);
     }
 
     @test
@@ -1203,6 +1267,23 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
     }
 
     @test
+    public musicBrainzTrackId_ignoresTrailingNullWithoutChangingIdentifier() {
+        // Arrange
+        const owner = ByteVector.fromString("http://musicbrainz.org", StringType.Latin1);
+        const trackId = "dd9b1319-bbcd-4a56-92fd-364f768385ea";
+        const identifier = ByteVector.fromString(trackId, StringType.Latin1);
+        const data = getTestV3Tag(getTestV3Frame("UFID", owner, 0x00, identifier, 0x00));
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.musicBrainzTrackId;
+
+        // Assert
+        assert.strictEqual(output, trackId);
+        Testers.bvEqual(tag.render(), data);
+    }
+
+    @test
     public musicBrainsDiscId() {
         this.testUserTextFrameProperty(
             (t, v) => { t.musicBrainzDiscId = v; },
@@ -1521,6 +1602,25 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
         assert.throws(() => { source.copyTo(undefined, true); });
         assert.throws(() => { source.copyTo(null, true); });
         // TODO: Add a test for wrong tag type when we have more tag types.
+    }
+
+    @test
+    public copyTo_sameVersion_preservesOriginalFrameIdentifiers() {
+        // Arrange
+        const frames = ByteVector.concatenate(
+            getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1)),
+            getTestV3Frame("RVA2", ByteVector.fromString("track", StringType.Latin1), 0x00, 0x01, 0x04, 0x00, 0x00)
+        );
+        const source = Id3v2Tag.fromData(getTestV3Tag(frames));
+        const target = Id3v2Tag.fromEmpty();
+        target.version = 3;
+
+        // Act
+        source.copyTo(target, true);
+        const output = target.render();
+
+        // Assert
+        Testers.bvEqual(output.subarray(Id3v2Settings.headerSize, frames.length), frames);
     }
 
     @test
@@ -1925,6 +2025,155 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
         );
 
         Testers.bvEqual(output, expected);
+    }
+
+    @test
+    public render_forceDefaultVersion_preservesV4TagWithFooter() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.flags = Id3v2TagHeaderFlags.FooterPresent;
+        tag.title = "Original";
+        const data = tag.render();
+        const originalVersion = Id3v2Settings.defaultVersion;
+        const originalForce = Id3v2Settings.forceDefaultVersion;
+        try {
+            Id3v2Settings.defaultVersion = 3;
+            Id3v2Settings.forceDefaultVersion = true;
+
+            // Act
+            const output = Id3v2Tag.fromData(data).render();
+
+            // Assert
+            Testers.bvEqual(output, data);
+        } finally {
+            Id3v2Settings.defaultVersion = originalVersion;
+            Id3v2Settings.forceDefaultVersion = originalForce;
+        }
+    }
+
+    @test
+    public render_forceDefaultVersion_convertsOriginalReleaseYearToV4() {
+        // Arrange
+        const frame = getTestV3Frame("TORY", StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1));
+        const data = getTestV3Tag(frame);
+        const originalVersion = Id3v2Settings.defaultVersion;
+        const originalForce = Id3v2Settings.forceDefaultVersion;
+        try {
+            Id3v2Settings.defaultVersion = 4;
+            Id3v2Settings.forceDefaultVersion = true;
+
+            // Act
+            const output = Id3v2Tag.fromData(data).render();
+
+            // Assert
+            assert.strictEqual(output.get(3), 4);
+            const expected = ByteVector.concatenate(
+                ByteVector.fromString("TDOR", StringType.Latin1),
+                SyncData.fromUint(5), 0x00, 0x00,
+                StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1)
+            );
+            Testers.bvEqual(output.subarray(Id3v2Settings.headerSize, expected.length), expected);
+        } finally {
+            Id3v2Settings.defaultVersion = originalVersion;
+            Id3v2Settings.forceDefaultVersion = originalForce;
+        }
+    }
+
+    @test
+    public render_v3_preservesExistingV4TextFrames() {
+        // Arrange
+        const data = getTestV3Tag(
+            getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1)),
+            getTestV3Frame("TSOT", StringType.Latin1, ByteVector.fromString("Dawn", StringType.Latin1)),
+            getTestV3Frame("TDOR", StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1)),
+            getTestV3Frame("TDRC", StringType.Latin1, ByteVector.fromString("2020-07-14", StringType.Latin1))
+        );
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+        assert.strictEqual(Id3v2Tag.fromData(output).titleSort, "Dawn");
+    }
+
+    @test
+    public render_v3_preservesLegacyVolumeAdjustments() {
+        // Arrange
+        const frame = getTestV3Frame("RVAD", 0x03, 0x10, 0x01, 0x02, 0x03, 0x04);
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
+    public render_v3_preservesExistingRva2Identifier() {
+        // Arrange
+        const frame = getTestV3Frame(
+            "RVA2",
+            ByteVector.fromString("track", StringType.Latin1),
+            0x00, 0x01, 0x04, 0x00, 0x00
+        );
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
+    public render_truncatedVolumePeak_preventsDiscardingChannel() {
+        // Arrange
+        const frame = getTestV3Frame(
+            "RVA2",
+            ByteVector.fromString("track", StringType.Latin1),
+            0x00, 0x01, 0x04, 0x00, 0x10, 0x80 // Only one byte of a 16-bit peak
+        );
+        const tag = Id3v2Tag.fromData(getTestV3Tag(frame));
+
+        // Act / Assert
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
+    public render_v3_existingV4Frame_disallowedViaSettings() {
+        // Arrange
+        const frame = getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1));
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+        const originalSetting = Id3v2Settings.strictFrameForVersion;
+        Id3v2Settings.strictFrameForVersion = true;
+
+        try {
+            // Act / Assert
+            assert.throws(() => tag.render(), NotSupportedError);
+        } finally {
+            Id3v2Settings.strictFrameForVersion = originalSetting;
+        }
+    }
+
+    @test
+    public render_v4_doesNotWriteLegacyVolumeDataAsRva2() {
+        // Arrange
+        const frame = getTestV3Frame("RVAD", 0x03, 0x10, 0x01, 0x02, 0x03, 0x04);
+        const tag = Id3v2Tag.fromData(getTestV3Tag(frame));
+        tag.version = 4;
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        assert.isEmpty(Id3v2Tag.fromData(output).frames);
     }
 
     @test

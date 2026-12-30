@@ -1,4 +1,5 @@
 import {ByteVector, StringType} from "../../byteVector";
+import {CorruptFileError} from "../../errors";
 import {Frame, FrameClassType} from "./frame";
 import {Id3v2FrameHeader} from "./frameHeader";
 import {FrameIdentifiers} from "../frameIdentifiers";
@@ -96,9 +97,7 @@ export class ChannelData {
      * Gets whether the current instance actually contains a relative volume adjustment.
      */
     public get isSet(): boolean {
-        const volumeAdjustSet = !!this._volumeAdjustment;
-        const peakSet = !!this._peakVolume && this._peakVolume !== NumberUtils.BIG_ZERO;
-        return volumeAdjustSet || peakSet;
+        return this._volumeAdjustment !== undefined || this._peakVolume !== undefined;
     }
 
     /**
@@ -157,6 +156,17 @@ export class ChannelData {
     }
 
     /**
+     * Creates a copy of the current instance.
+     */
+    public clone(): ChannelData {
+        const channel = new ChannelData(this._channel);
+        channel._peakBits = this._peakBits;
+        channel._peakVolume = this._peakVolume;
+        channel._volumeAdjustment = this._volumeAdjustment;
+        return channel;
+    }
+
+    /**
      * Generates a raw byte representation of the current instance.
      */
     public render(): ByteVector {
@@ -168,12 +178,13 @@ export class ChannelData {
         // the number of bits used to encode it. For instance, 1-8 bits peak volume must be stored
         // in 1 byte, 8-16 in 2 bytes, etc.
 
-        const peakByteCount = Math.ceil(this._peakBits / 8);
+        const peakBits = this._peakBits ?? 0;
+        const peakByteCount = Math.ceil(peakBits / 8);
         return ByteVector.concatenate(
             this._channel,
-            ByteVector.fromShort(this._volumeAdjustment),
-            this._peakBits,
-            ByteVector.fromUlong(this._peakVolume).subarray(8 - peakByteCount)
+            ByteVector.fromShort(this._volumeAdjustment ?? 0),
+            peakBits,
+            ByteVector.fromUlong(this._peakVolume ?? NumberUtils.BIG_ZERO).subarray(8 - peakByteCount)
         );
     }
 }
@@ -267,9 +278,10 @@ export class RelativeVolumeFrame extends Frame {
 
     /** @inheritDoc */
     public clone(): Frame {
-        const frame = RelativeVolumeFrame.fromIdentification(this.identification);
+        const frame = new RelativeVolumeFrame(this.header.createHeaderForCopy());
+        frame._identification = this._identification;
         for (let i = 0; i < 9; i++) {
-            frame._channels[i] = this._channels[i];
+            frame._channels[i] = this._channels[i].clone();
         }
         return frame;
     }
@@ -349,15 +361,15 @@ export class RelativeVolumeFrame extends Frame {
 
         let pos = identifierEndIndex + 1;
         while (pos < data.length) {
+            if (data.length - pos < 4) {
+                throw new CorruptFileError("Incomplete RVA2 channel");
+            }
             const dataLength = 4 + Math.ceil(data.get(pos + 3) / 8);
-            const dataBytes = data.subarray(pos, dataLength);
-
-            // If we're at the end of the vector, we'll just end processing
-            if (dataBytes.length !== dataLength) {
-                break;
+            if (dataLength > data.length - pos) {
+                throw new CorruptFileError("Incomplete RVA2 peak volume");
             }
 
-            const channelData = ChannelData.fromData(dataBytes);
+            const channelData = ChannelData.fromData(data.subarray(pos, dataLength));
             this._channels[channelData.channelType] = channelData;
             pos += dataLength;
         }

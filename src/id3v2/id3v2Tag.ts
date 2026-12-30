@@ -7,7 +7,7 @@ import SyncData from "./syncData";
 import UniqueFileIdentifierFrame from "./frames/uniqueFileIdentifierFrame";
 import UnsynchronizedLyricsFrame from "./frames/unsynchronizedLyricsFrame";
 import {ByteVector, StringType} from "../byteVector";
-import {CorruptFileError, NotImplementedError, NotSupportedError} from "../errors";
+import {CorruptFileError, NotImplementedError, NotSupportedError, UnsafeTagWriteError} from "../errors";
 import {File, ReadStyle} from "../file";
 import {Frame, FrameClassType} from "./frames/frame";
 import {Id3v2FrameFactory} from "./frames/frameFactory";
@@ -18,7 +18,7 @@ import {IPicture} from "../picture";
 import {Tag, TagTypes} from "../tag";
 import {TextInformationFrame, UserTextInformationFrame} from "./frames/textInformationFrame";
 import {UrlLinkFrame} from "./frames/urlLinkFrame";
-import {DateUtils, Guards} from "../utils";
+import {DateUtils, Guards, StringUtils} from "../utils";
 
 /**
  * Extends {@link Tag} to provide support for reading and writing tags stored in the ID3v2 format.
@@ -31,6 +31,7 @@ export default class Id3v2Tag extends Tag {
     private _frameList: Frame[] = [];
     private _header: Id3v2TagHeader;
     private _performersRole: string[];
+    private _writeError: UnsafeTagWriteError;
 
     // #region Constructors
 
@@ -51,9 +52,10 @@ export default class Id3v2Tag extends Tag {
      * Constructs and initializes a new Tag by reading the contents from a specified
      * {@link ByteVector} object.
      * @param data Tag data to read into a tag object
+     * @param file File that contains the tag, if any
      * @returns Tag with the data from the byte vector read into it
      */
-    public static fromData(data: ByteVector): Id3v2Tag {
+    public static fromData(data: ByteVector, file?: File): Id3v2Tag {
         Guards.truthy(data, "data");
         if (data.length < Id3v2Settings.headerSize) {
             throw new CorruptFileError("Provided data does not contain enough bytes for an ID3v2 tag header");
@@ -62,16 +64,18 @@ export default class Id3v2Tag extends Tag {
         const tag = new Id3v2Tag();
         tag._header = Id3v2TagHeader.fromData(data);
 
-        // If the tag size is 0, then this is an invalid tag. Tags must contain at least one frame
-        if (tag._header.tagSize === 0) {
-            return tag;
+        const tagEnd = Id3v2Settings.headerSize + tag._header.tagSize;
+        if (data.length < tagEnd) {
+            throw new CorruptFileError("Provided data does not contain the entire ID3v2 tag");
         }
 
-        if (data.length - Id3v2Settings.headerSize < tag._header.tagSize) {
-            throw new CorruptFileError("Provided data does not enough tag data");
+        if ((tag._header.flags & Id3v2TagHeaderFlags.FooterPresent) !== 0) {
+            tag.checkFooter(data, data.subarray(tagEnd, Id3v2Settings.footerSize), file);
         }
 
-        tag.parse(data.subarray(Id3v2Settings.headerSize, tag._header.tagSize), undefined, 0, ReadStyle.None);
+        if (tag._header.tagSize > 0) {
+            tag.parse(data.subarray(Id3v2Settings.headerSize, tag._header.tagSize), file, 0, ReadStyle.None);
+        }
         return tag;
     }
 
@@ -91,7 +95,7 @@ export default class Id3v2Tag extends Tag {
         }
 
         const tag = new Id3v2Tag();
-        tag.readFromStart(file, position, style);
+        tag.readFromFile(file, position, style, false);
         return tag;
     }
 
@@ -112,7 +116,7 @@ export default class Id3v2Tag extends Tag {
         }
 
         const tag = new Id3v2Tag();
-        tag.readFromEnd(file, position, style);
+        tag.readFromFile(file, position, style, true);
         return tag;
     }
 
@@ -1156,6 +1160,10 @@ export default class Id3v2Tag extends Tag {
      * @returns The rendered tag.
      */
     public render(): ByteVector {
+        if (this._writeError) {
+            throw this._writeError;
+        }
+
         // Convert the performers role to the TMCL frame
         let performersRoleList: string[] = [];
         if (this._performersRole) {
@@ -1369,14 +1377,15 @@ export default class Id3v2Tag extends Tag {
 
     // @TODO: Split into parseFromFile and parseFromData
     private parse(data: ByteVector, file: File, position: number, style: ReadStyle): void {
+        const version = this._header.storedMajorVersion;
+
         // If the entire tag is marked as unsynchronized, and this tag is version ID3v2.3 or lower,
         // resynchronize it.
-        const fullTagUnsync = this._header.majorVersion < 4
+        const fullTagUnsync = version < 4
             && (this._header.flags & Id3v2TagHeaderFlags.Unsynchronization) !== 0;
 
-        // Avoid loading all the ID3 tag if PictureLazy is enabled and size is significant enough
-        // (ID3v2.4 and later only)
-        if (file && (
+        // Resynchronization and extended header parsing need the tag data before reading frames.
+        if (!data && (
             fullTagUnsync ||
             this._header.tagSize < 1024 ||
             (style & ReadStyle.PictureLazy) !== 0 ||
@@ -1386,87 +1395,125 @@ export default class Id3v2Tag extends Tag {
             data = file.readBlock(this._header.tagSize);
         }
 
-        if (fullTagUnsync) {
-            data = SyncData.resyncByteVector(data);
-        }
-
-        let frameDataPosition = data ? 0 : position;
-        let frameDataEndPosition = (data ? data.length : this._header.tagSize) + frameDataPosition;
-
-        // Check for the extended header
-        // @TODO: Replace with NumberUtils.hasFlags
-        if ((this._header.flags & Id3v2TagHeaderFlags.ExtendedHeader) !== 0) {
-            this._extendedHeader = Id3v2ExtendedHeader.fromData(data, this._header.majorVersion);
-
-            if (this._extendedHeader.size <= data.length) {
-                frameDataPosition += this._extendedHeader.size;
-                frameDataEndPosition -= this._extendedHeader.size;
+        try {
+            if (this._header.tagSize > (data ? data.length : file.length - position)) {
+                throw new CorruptFileError("ID3v2 tag extends beyond the file");
             }
-        }
 
-        // Parse the frames
-        while (frameDataPosition < frameDataEndPosition) {
-            try {
+            if (fullTagUnsync) {
+                data = SyncData.resyncByteVector(data);
+            }
+
+            let frameDataPosition = data ? 0 : position;
+            const frameDataEndPosition = frameDataPosition + (data ? data.length : this._header.tagSize);
+
+            // Check for the extended header
+            if ((this._header.flags & Id3v2TagHeaderFlags.ExtendedHeader) !== 0) {
+                this._extendedHeader = Id3v2ExtendedHeader.fromData(data, version);
+                if (this._extendedHeader.size < 4 || this._extendedHeader.size > data.length) {
+                    throw new CorruptFileError("Invalid ID3v2 extended header size");
+                }
+                frameDataPosition += this._extendedHeader.size;
+            }
+
+            // Parse the frames
+            while (frameDataPosition < frameDataEndPosition) {
                 const frameRead = Id3v2FrameFactory.createFrame(
                     data,
                     file,
                     frameDataPosition,
-                    this._header.majorVersion,
-                    fullTagUnsync
+                    version,
+                    fullTagUnsync,
+                    frameDataEndPosition
                 );
 
-                // If the frame factory returned undefined, that means we've hit the end of frames
                 if (!frameRead) {
+                    Id3v2Tag.checkPadding(data, file, frameDataPosition, frameDataEndPosition);
                     break;
                 }
 
-                // We found a frame, deconstruct the read result
-                const frame = frameRead.frame;
                 frameDataPosition = frameRead.offset;
 
                 // Only add frames that contain data
-                if (!frame || frame.size === 0) {
-                    continue;
+                if (frameRead.frame.size > 0) {
+                    this.addFrame(frameRead.frame);
                 }
-                this.addFrame(frame);
-            } catch (e: unknown) {
-                // If we fail at any point while trying to read the frames of the tag, we will have
-                // lost our place in the file and will have to give up reading the tag.
-                // Ok, technically we could use some heuristics to try to recover (eg, Foobar can
-                // do this), but it is a lot of effort for minimal reward.
-
-                // NOTE: It's important to not let this error propagate to the file level, else
-                // the user will not be able to recover the file.
-
-                // this.markCorrupt(e); @TODO: Add corruption reasons.
-                break;
             }
+        } catch (e: unknown) {
+            if (!(e instanceof CorruptFileError || e instanceof NotImplementedError)) {
+                throw e;
+            }
+
+            // Keep the readable frames, but prevent a save from discarding the rest of the tag.
+            this._writeError = new UnsafeTagWriteError(`Could not read the entire ID3v2 tag: ${e.message}`);
+            file?.markAsCorrupt(this._writeError);
         }
     }
 
-    private readFromStart(file: File, position: number, style: ReadStyle): void {
-        file.seek(position);
-
-        const headerBlock = file.readBlock(Id3v2Settings.headerSize);
-        this._header = Id3v2TagHeader.fromData(headerBlock);
-
-        // If the tag size is 0, then this is an invalid tag. Tags must contain at least one frame.
-        if (this._header.tagSize === 0) {
-            return;
+    private static checkPadding(data: ByteVector, file: File, offset: number, end: number): void {
+        if (!data) {
+            file.seek(offset);
         }
-
-        position += Id3v2Settings.headerSize;
-        this.parse(undefined, file, position, style);
+        while (offset < end) {
+            const size = Math.min(end - offset, File.bufferSize);
+            const block = data ? data.subarray(offset, size) : file.readBlock(size);
+            for (let i = 0; i < size; i++) {
+                if (block.get(i) !== 0) {
+                    throw new CorruptFileError("Unexpected data after ID3v2 padding");
+                }
+            }
+            offset += size;
+        }
     }
 
-    private readFromEnd(file: File, position: number, style: ReadStyle): void {
-        file.seek(position - Id3v2Settings.footerSize);
+    private checkFooter(header: ByteVector, footer: ByteVector, file: File, fromEnd: boolean = false): void {
+        // Counting a missing footer as part of the tag would overwrite the first bytes of audio.
+        const idLength = Id3v2TagFooter.FILE_IDENTIFIER.length;
+        if (this._header.storedMajorVersion !== 4
+            || (this._header.flags & Id3v2TagHeaderFlags.FooterPresent) === 0
+            || !footer.startsWith(Id3v2TagFooter.FILE_IDENTIFIER)
+            || !footer.containsAt(header.subarray(idLength, Id3v2Settings.headerSize - idLength), idLength)) {
+            if (fromEnd) {
+                throw new CorruptFileError("ID3v2 footer does not match the header");
+            }
+            this._header.flags &= ~Id3v2TagHeaderFlags.FooterPresent;
+            this._writeError = new UnsafeTagWriteError("ID3v2 footer is missing or does not match the header");
+            file?.markAsCorrupt(this._writeError);
+        }
+    }
 
-        const footerBlock = file.readBlock(Id3v2Settings.footerSize);
-        const footer = Id3v2TagFooter.fromData(footerBlock);
-        position -= footer.completeTagSize;
+    private readFromFile(file: File, position: number, style: ReadStyle, fromEnd: boolean): void {
+        try {
+            let footer: ByteVector;
+            if (fromEnd) {
+                file.seek(position - Id3v2Settings.footerSize);
+                footer = file.readBlock(Id3v2Settings.footerSize);
+                position -= Id3v2TagFooter.fromData(footer).completeTagSize;
+                if (position < 0) {
+                    throw new CorruptFileError("ID3v2 tag extends before the start of the file");
+                }
+            }
 
-        this.readFromStart(file, position, style);
+            file.seek(position);
+            const header = file.readBlock(Id3v2Settings.headerSize);
+            this._header = Id3v2TagHeader.fromData(header);
+            if (footer) {
+                this.checkFooter(header, footer, file, true);
+            } else if ((this._header.flags & Id3v2TagHeaderFlags.FooterPresent) !== 0) {
+                file.seek(position + Id3v2Settings.headerSize + this._header.tagSize);
+                this.checkFooter(header, file.readBlock(Id3v2Settings.footerSize), file);
+            }
+        } catch (e: unknown) {
+            // The start and end tag parsers otherwise treat a corrupt header as a missing tag.
+            if (e instanceof CorruptFileError) {
+                file.markAsCorrupt(new UnsafeTagWriteError(e.message));
+            }
+            throw e;
+        }
+
+        if (this._header.tagSize > 0) {
+            this.parse(undefined, file, position + Id3v2Settings.headerSize, style);
+        }
     }
 
     private getTextAsArray(ident: FrameIdentifier): string[] {
@@ -1499,9 +1546,12 @@ export default class Id3v2Tag extends Tag {
         const frames = this.getFramesByClassType<UniqueFileIdentifierFrame>(FrameClassType.UniqueFileIdentifierFrame);
         const frame = UniqueFileIdentifierFrame.find(frames, owner);
 
-        // If the frame existed, frame.identifier is a byte vector, get a string
-        const result = frame ? frame.identifier.toString(StringType.Latin1) : undefined;
-        return result || undefined;
+        // Ignore trailing nulls in the text without changing the binary identifier.
+        const text = frame?.identifier?.toString(StringType.Latin1);
+        if (!text) {
+            return undefined;
+        }
+        return text.substring(0, StringUtils.findLastByteFromRight(text, 0)) || undefined;
     }
 
     private getUserTextAsString(description: string, caseSensitive: boolean = true): string {

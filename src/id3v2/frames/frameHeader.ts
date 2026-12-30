@@ -1,6 +1,7 @@
+import Id3v2Settings from "../id3v2Settings";
 import SyncData from "../syncData";
 import {ByteVector, StringType} from "../../byteVector";
-import {CorruptFileError} from "../../errors";
+import {CorruptFileError, NotImplementedError} from "../../errors";
 import {FrameIdentifier, FrameIdentifiers} from "../frameIdentifiers";
 import {Guards, NumberUtils} from "../../utils";
 
@@ -62,6 +63,8 @@ export class Id3v2FrameHeader {
     private _flags: Id3v2FrameFlags;
     private _frameId: FrameIdentifier;
     private _frameSize: number;
+    private _rawFrameId: string;
+    private _rawVersion: number;
 
     /**
      * Constructs and initializes a new instance by processing the data for the frame header.
@@ -159,12 +162,25 @@ export class Id3v2FrameHeader {
                     break;
                 }
 
+                for (let i = 4; i < 8; i++) {
+                    if (data.get(i) >= 128) {
+                        throw new CorruptFileError("Invalid ID3v2.4 frame size");
+                    }
+                }
                 frameSize = SyncData.toUint(data.subarray(4, 4));
                 flags = data.subarray(8, 2).toUshort();
                 break;
         }
 
-        return new Id3v2FrameHeader(frameId, flags, frameSize);
+        // Some players use nonstandard names, but binary data may be the start of the audio.
+        if (/[^\x20-\x7E]/.test(rawFrameId)) {
+            throw new CorruptFileError("Invalid ID3v2 frame identifier");
+        }
+
+        const header = new Id3v2FrameHeader(frameId, flags, frameSize);
+        header._rawFrameId = rawFrameId;
+        header._rawVersion = version;
+        return header;
     }
 
     /**
@@ -187,7 +203,7 @@ export class Id3v2FrameHeader {
      */
     public set flags(value: Id3v2FrameFlags) {
         if (NumberUtils.hasFlag(value, (Id3v2FrameFlags.Compression | Id3v2FrameFlags.Encryption))) {
-            throw new Error("Argument invalid: Encryption and compression are not supported");
+            throw new NotImplementedError("Encryption and compression are not supported");
         }
         this._flags = value;
     }
@@ -201,7 +217,11 @@ export class Id3v2FrameHeader {
      */
     public set frameId(value: FrameIdentifier) {
         Guards.truthy(value, "value");
-        this._frameId = value;
+        if (this._frameId !== value) {
+            this._frameId = value;
+            this._rawFrameId = undefined;
+            this._rawVersion = undefined;
+        }
     }
 
     /**
@@ -231,6 +251,27 @@ export class Id3v2FrameHeader {
     }
 
     /**
+     * Gets whether the original frame identifier can be used when rendering the current instance.
+     * @param version Version of ID3v2 to use when encoding the current instance.
+     * @internal
+     */
+    public canRenderOriginalId(version: number): boolean {
+        return this._rawVersion === version && !Id3v2Settings.strictFrameForVersion;
+    }
+
+    /**
+     * Creates a blank frame header with the same identifier as the current instance,
+     * including the identifier and version read from disk.
+     * @internal
+     */
+    public createHeaderForCopy(): Id3v2FrameHeader {
+        const header = Id3v2FrameHeader.fromFrameIdentifier(this._frameId);
+        header._rawFrameId = this._rawFrameId;
+        header._rawVersion = this._rawVersion;
+        return header;
+    }
+
+    /**
      * Renders the current instance, encoded in a specified ID3v2 version.
      * @param version Version of ID3v2 to use when encoding the current instance.
      */
@@ -238,8 +279,11 @@ export class Id3v2FrameHeader {
         Guards.byte(version, "version");
         Guards.betweenInclusive(version, 2, 4, "version");
 
-        // Start by rendering the frame identifier
-        const byteVectors = [this._frameId.render(version)];
+        // Some players use identifiers from a different ID3v2 version.
+        const frameId = this.canRenderOriginalId(version)
+            ? ByteVector.fromString(this._rawFrameId, StringType.Latin1)
+            : this._frameId.render(version);
+        const byteVectors = [frameId];
 
         switch (version) {
             case 2:

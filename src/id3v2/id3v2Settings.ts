@@ -33,12 +33,12 @@ export default class Id3v2Settings {
 
     /**
      * Gets the default version to use when creating new tags.
-     * If {@link forceDefaultEncoding} is `true` then all tags will be rendered with this version.
+     * If {@link forceDefaultVersion} is `true`, this version also applies to existing tags without a footer.
      */
     public static get defaultVersion(): number { return Id3v2Settings._defaultVersion; }
     /**
      * Sets the default version to use when creating new tags.
-     * If {@link forceDefaultEncoding} is `true` then all tags will be rendered with this version.
+     * If {@link forceDefaultVersion} is `true`, this version also applies to existing tags without a footer.
      * @param value ID3v2 version to use. Must be 2, 3, or 4. The default for this library is 3
      */
     public static set defaultVersion(value: number) {
@@ -163,17 +163,15 @@ export default class Id3v2Settings {
     /**
      * Gets whether attempting to write a frame that is unsupported in the desired version
      * will throw an error.
-     * If `true` writing a frame that is not supported in the desired version will throw an error
-     * during the render process. If `false` if a frame is not supported in the desired version it
-     * will be omitted from rendering and no error will be thrown.
+     * If `false`, a frame read from a tag of the same version keeps its original identifier.
+     * Other unsupported frames are omitted when rendering the tag.
      */
     public static get strictFrameForVersion(): boolean { return this._strictFramesForVersion; }
     /**
      * Sets whether attempting to write a frame that is unsupported in the desired version
      * will throw an error.
-     * If `true` writing a frame that is not supported in the desired version will throw an error
-     * during the render process. If `false` if a frame is not supported in the desired version it
-     * will be omitted from rendering and no error will be thrown.
+     * If `false`, a frame read from a tag of the same version keeps its original identifier.
+     * Other unsupported frames are omitted when rendering the tag.
      */
     public static set strictFrameForVersion(value: boolean) { this._strictFramesForVersion = value; }
 

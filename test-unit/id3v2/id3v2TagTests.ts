@@ -1607,7 +1607,10 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
     @test
     public copyTo_sameVersion_preservesOriginalFrameIdentifiers() {
         // Arrange
-        const frames = getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1));
+        const frames = ByteVector.concatenate(
+            getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1)),
+            getTestV3Frame("RVA2", ByteVector.fromString("track", StringType.Latin1), 0x00, 0x01, 0x04, 0x00, 0x00)
+        );
         const source = Id3v2Tag.fromData(getTestV3Tag(frames));
         const target = Id3v2Tag.fromEmpty();
         target.version = 3;
@@ -2097,6 +2100,52 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
     }
 
     @test
+    public render_v3_preservesLegacyVolumeAdjustments() {
+        // Arrange
+        const frame = getTestV3Frame("RVAD", 0x03, 0x10, 0x01, 0x02, 0x03, 0x04);
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
+    public render_v3_preservesExistingRva2Identifier() {
+        // Arrange
+        const frame = getTestV3Frame(
+            "RVA2",
+            ByteVector.fromString("track", StringType.Latin1),
+            0x00, 0x01, 0x04, 0x00, 0x00
+        );
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
+    public render_truncatedVolumePeak_preventsDiscardingChannel() {
+        // Arrange
+        const frame = getTestV3Frame(
+            "RVA2",
+            ByteVector.fromString("track", StringType.Latin1),
+            0x00, 0x01, 0x04, 0x00, 0x10, 0x80 // Only one byte of a 16-bit peak
+        );
+        const tag = Id3v2Tag.fromData(getTestV3Tag(frame));
+
+        // Act / Assert
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
     public render_v3_existingV4Frame_disallowedViaSettings() {
         // Arrange
         const frame = getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1));
@@ -2111,6 +2160,20 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
         } finally {
             Id3v2Settings.strictFrameForVersion = originalSetting;
         }
+    }
+
+    @test
+    public render_v4_doesNotWriteLegacyVolumeDataAsRva2() {
+        // Arrange
+        const frame = getTestV3Frame("RVAD", 0x03, 0x10, 0x01, 0x02, 0x03, 0x04);
+        const tag = Id3v2Tag.fromData(getTestV3Tag(frame));
+        tag.version = 4;
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        assert.isEmpty(Id3v2Tag.fromData(output).frames);
     }
 
     @test

@@ -136,7 +136,8 @@ const uniqueFrameIdentifiers: {[key: string]: FrameIdentifier} = {
     POSS: new FrameIdentifier("POSS", "POSS", undefined), // Position synchronization frame
     PRIV: new FrameIdentifier("PRIV", "PRIV", undefined), // Private frame
     RBUF: new FrameIdentifier("RBUF", "RBUF", "BUF"), // Recommended buffer size
-    RVA2: new FrameIdentifier("RVA2", "RVAD", "RVA"), // Relative volume adjustment
+    RVA2: new FrameIdentifier("RVA2", undefined, undefined), // Relative volume adjustment (2)
+    RVAD: new FrameIdentifier(undefined, "RVAD", "RVA"), // Relative volume adjustment
     RVRB: new FrameIdentifier("RVRB", "RVRB", "REV"), // Reverb
     SEEK: new FrameIdentifier("SEEK", undefined, undefined), // Seek frame
     SIGN: new FrameIdentifier("SIGN", undefined, undefined), // Signature frame
@@ -248,9 +249,9 @@ export const FrameIdentifiers: {[key: string]: FrameIdentifier} = {
     PRIV: uniqueFrameIdentifiers.PRIV,
     RBUF: uniqueFrameIdentifiers.RBUF,
     REV:  uniqueFrameIdentifiers.RVRB,
-    RVA:  uniqueFrameIdentifiers.RVA2,
+    RVA:  uniqueFrameIdentifiers.RVAD,
     RVA2: uniqueFrameIdentifiers.RVA2,
-    RVAD: uniqueFrameIdentifiers.RVA2,
+    RVAD: uniqueFrameIdentifiers.RVAD,
     RVRB: uniqueFrameIdentifiers.RVRB,
     SEEK: uniqueFrameIdentifiers.SEEK,
     SIGN: uniqueFrameIdentifiers.SIGN,

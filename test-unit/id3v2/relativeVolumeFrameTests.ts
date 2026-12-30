@@ -146,6 +146,19 @@ import {Testers} from "../utilities/testers";
     }
 
     @test
+    public render_zeroAdjustmentWithoutPeak_preservesChannel() {
+        // Arrange
+        const data = ByteVector.concatenate(ChannelType.MasterVolume, 0x00, 0x00, 0x00);
+        const channel = ChannelData.fromData(data);
+
+        // Act
+        const output = channel.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
     public render_lessThan8BitsStoresAsByte() {
         // Arrange
         const channel = new ChannelData(ChannelType.Subwoofer);
@@ -381,6 +394,21 @@ import {Testers} from "../utilities/testers";
 }
 
 @suite class Id3v2_RelativeVolumeFrameMethodTests {
+    @test
+    public clone_changingVolumeDoesNotAffectOriginalFrame() {
+        // Arrange
+        const frame = RelativeVolumeFrame.fromIdentification("track");
+        frame.setVolumeAdjustment(ChannelType.MasterVolume, -5);
+
+        // Act
+        const copy = <RelativeVolumeFrame> frame.clone();
+        copy.setVolumeAdjustment(ChannelType.MasterVolume, -2);
+
+        // Assert
+        assert.strictEqual(frame.getVolumeAdjustment(ChannelType.MasterVolume), -5);
+        assert.strictEqual(copy.getVolumeAdjustment(ChannelType.MasterVolume), -2);
+    }
+
     @test
     public find_falsyFrames() {
         // Act / Assert

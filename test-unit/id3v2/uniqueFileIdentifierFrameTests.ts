@@ -73,26 +73,20 @@ const testOwner = "https://github.com/benrr101/node-taglib-sharp";
     }
 
     @test
-    public fromOffsetRawData_tooManyFields_returnsEmptyFrame() {
+    public fromOffsetRawData_preservesZeroBytesInIdentifier() {
         // Arrange
+        const owner = ByteVector.fromString(testOwner, StringType.Latin1);
+        const identifier = ByteVector.concatenate(0x12, 0x00, 0x34, 0x00);
+        const fields = ByteVector.concatenate(owner, 0x00, identifier);
         const header = new Id3v2FrameHeader(FrameIdentifiers.UFID);
-        header.frameSize = 29;
-        const data = ByteVector.concatenate(
-            header.render(4),
-            0x0, 0x0,
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1),
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1),
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1)
-        );
+        header.frameSize = fields.length;
+        const data = ByteVector.concatenate(0x00, 0x00, header.render(4), fields);
 
         // Act
         const frame = UniqueFileIdentifierFrame.fromOffsetRawData(data, 2, header, 4);
 
         // Assert
-        Id3v2_UniqueFileIdentifierFrame_ConstructorTests.assertFrame(frame, undefined, undefined);
+        Id3v2_UniqueFileIdentifierFrame_ConstructorTests.assertFrame(frame, testOwner, identifier);
     }
 
     @test
@@ -133,25 +127,20 @@ const testOwner = "https://github.com/benrr101/node-taglib-sharp";
     }
 
     @test
-    public fromRawData_tooManyFields_returnsEmptyFrame() {
+    public fromRawData_preservesZeroBytesInIdentifier() {
         // Arrange
+        const owner = ByteVector.fromString(testOwner, StringType.Latin1);
+        const identifier = ByteVector.concatenate(0x12, 0x00, 0x34, 0x00);
+        const fields = ByteVector.concatenate(owner, 0x00, identifier);
         const header = new Id3v2FrameHeader(FrameIdentifiers.UFID);
-        header.frameSize = 29;
-        const data = ByteVector.concatenate(
-            header.render(4),
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1),
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1),
-            testIdentifier,
-            ByteVector.getTextDelimiter(StringType.Latin1)
-        );
+        header.frameSize = fields.length;
+        const data = ByteVector.concatenate(header.render(4), fields);
 
         // Act
         const frame = UniqueFileIdentifierFrame.fromRawData(data, 4);
 
         // Assert
-        Id3v2_UniqueFileIdentifierFrame_ConstructorTests.assertFrame(frame, undefined, undefined);
+        Id3v2_UniqueFileIdentifierFrame_ConstructorTests.assertFrame(frame, testOwner, identifier);
     }
 
     @test

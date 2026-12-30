@@ -18,7 +18,7 @@ import {IPicture} from "../picture";
 import {Tag, TagTypes} from "../tag";
 import {TextInformationFrame, UserTextInformationFrame} from "./frames/textInformationFrame";
 import {UrlLinkFrame} from "./frames/urlLinkFrame";
-import {DateUtils, Guards} from "../utils";
+import {DateUtils, Guards, StringUtils} from "../utils";
 
 /**
  * Extends {@link Tag} to provide support for reading and writing tags stored in the ID3v2 format.
@@ -1499,9 +1499,12 @@ export default class Id3v2Tag extends Tag {
         const frames = this.getFramesByClassType<UniqueFileIdentifierFrame>(FrameClassType.UniqueFileIdentifierFrame);
         const frame = UniqueFileIdentifierFrame.find(frames, owner);
 
-        // If the frame existed, frame.identifier is a byte vector, get a string
-        const result = frame ? frame.identifier.toString(StringType.Latin1) : undefined;
-        return result || undefined;
+        // Ignore trailing nulls in the text without changing the binary identifier.
+        const text = frame?.identifier?.toString(StringType.Latin1);
+        if (!text) {
+            return undefined;
+        }
+        return text.substring(0, StringUtils.findLastByteFromRight(text, 0)) || undefined;
     }
 
     private getUserTextAsString(description: string, caseSensitive: boolean = true): string {

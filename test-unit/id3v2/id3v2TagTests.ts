@@ -35,6 +35,21 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
     );
 }
 
+const getTestV3Frame = (id: string, ... fields: Array<ByteVector|number>): ByteVector => {
+    const data = ByteVector.concatenate(... fields);
+    return ByteVector.concatenate(
+        ByteVector.fromString(id, StringType.Latin1),
+        ByteVector.fromUint(data.length),
+        0x00, 0x00,
+        data
+    );
+}
+
+const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
+    const data = ByteVector.concatenate(... frames, 0x00); // Padding at end of tag
+    return ByteVector.concatenate(getTestTagHeader(3, Id3v2TagHeaderFlags.None, data.length), data);
+}
+
 @suite class Id3v2_Tag_ConstructorTests {
     @test
     public fromData_falsyData() {
@@ -1200,6 +1215,23 @@ const getTestTagHeader = (version: number, flags: Id3v2TagHeaderFlags, tagSize: 
 
         PropertyTests.propertyRoundTrip(set, get, undefined);
         assert.strictEqual(tag.frames.length, 0);
+    }
+
+    @test
+    public musicBrainzTrackId_ignoresTrailingNullWithoutChangingIdentifier() {
+        // Arrange
+        const owner = ByteVector.fromString("http://musicbrainz.org", StringType.Latin1);
+        const trackId = "dd9b1319-bbcd-4a56-92fd-364f768385ea";
+        const identifier = ByteVector.fromString(trackId, StringType.Latin1);
+        const data = getTestV3Tag(getTestV3Frame("UFID", owner, 0x00, identifier, 0x00));
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.musicBrainzTrackId;
+
+        // Assert
+        assert.strictEqual(output, trackId);
+        Testers.bvEqual(tag.render(), data);
     }
 
     @test

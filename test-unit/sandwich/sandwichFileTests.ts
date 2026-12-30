@@ -4,13 +4,18 @@ import {assert} from "chai";
 import ApeTag from "../../src/ape/apeTag";
 import EndTag from "../../src/sandwich/endTag";
 import Id3v1Tag from "../../src/id3v1/id3v1Tag";
+import Id3v2Settings from "../../src/id3v2/id3v2Settings";
 import Id3v2Tag from "../../src/id3v2/id3v2Tag";
 import SandwichFile from "../../src/sandwich/sandwichFile";
 import StartTag from "../../src/sandwich/startTag";
 import {default as TestFile} from "../utilities/testFile";
+import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
 import {ByteVector} from "../../src/byteVector";
+import {UnsafeTagWriteError} from "../../src/errors";
+import {FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
 import {IFileAbstraction} from "../../src/fileAbstraction";
 import {FileAccessMode, ReadStyle} from "../../src/file";
+import {Id3v2TagHeader, Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
 import {Properties} from "../../src/properties";
 import {TagTypes} from "../../src/tag";
 import {Testers} from "../utilities/testers";
@@ -332,6 +337,98 @@ import {Testers} from "../utilities/testers";
 
         assert.strictEqual(file.tagTypes, TagTypes.Ape | TagTypes.Id3v2);
         assert.strictEqual(file.tagTypesOnDisk, TagTypes.Ape | TagTypes.Id3v2);
+    }
+
+    @test
+    public save_invalidId3v2Header_preventsWritingASecondTag() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.title = "Original";
+        const bytes = ByteVector.concatenate(tag.render(), ByteVector.fromSize(100));
+        bytes.set(5, 0x01); // Reserved header flag
+        const source = TestFile.getFileAbstraction(bytes);
+        const mapping = new Map<TagTypes, () => boolean>([[TagTypes.Id3v2, () => false]]);
+        const file = new TestSandwichFile(source, ReadStyle.None, mapping, TagTypes.None);
+
+        // Act / Assert
+        file.getTag(TagTypes.Id3v2, true).title = "Changed";
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+    }
+
+    @test
+    public save_missingId3v2Footer_preservesAudio() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.flags = Id3v2TagHeaderFlags.FooterPresent;
+        tag.title = "Original";
+        const data = tag.render();
+        const bytes = ByteVector.concatenate(
+            data.subarray(0, data.length - Id3v2Settings.footerSize),
+            ByteVector.fromSize(100, 0x55)
+        );
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
+
+        // Act / Assert
+        assert.strictEqual(file.getTag(TagTypes.Id3v2, false).title, "Original");
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
+    }
+
+    @test
+    public save_mismatchedId3v2TagSizesAtEnd_preservesFile() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.flags = Id3v2TagHeaderFlags.FooterPresent;
+        tag.title = "Original";
+        const data = tag.render();
+        data.set(9, 0); // Only the header reports an empty tag
+        const bytes = ByteVector.concatenate(ByteVector.fromSize(100), data);
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
+
+        // Act / Assert
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
+    }
+
+    @test
+    public save_id3v2TagIncludesMpegHeader_preservesAudio() {
+        // Arrange
+        const header = new Id3v2TagHeader();
+        header.majorVersion = 3;
+        header.tagSize = 10;
+        const bytes = ByteVector.concatenate(header.render(), 0xFF, 0xFB, 0x50, 0x64, ByteVector.fromSize(100));
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
+
+        // Act / Assert
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
+    }
+
+    @test
+    public save_malformedId3v2Frame_leavesBothTagsUnchanged() {
+        // Arrange
+        const startTag = Id3v2Tag.fromEmpty();
+        startTag.title = "Original";
+        const missingDelimiter = ByteVector.fromByteArray([0x41, 0x42]);
+        startTag.addFrame(UnknownFrame.fromData(FrameIdentifiers.POPM, missingDelimiter));
+        startTag.album = "Album";
+        const endTag = Id3v1Tag.fromEmpty();
+        endTag.title = "Original";
+        const bytes = ByteVector.concatenate(startTag.render(), ByteVector.fromSize(100), endTag.render());
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
+
+        // Act / Assert
+        assert.strictEqual(file.getTag(TagTypes.Id3v2, false).title, "Original");
+        file.tag.title = "Changed";
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
     }
 
     @test

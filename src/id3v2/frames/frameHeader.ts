@@ -1,6 +1,6 @@
 import SyncData from "../syncData";
 import {ByteVector, StringType} from "../../byteVector";
-import {CorruptFileError} from "../../errors";
+import {CorruptFileError, NotImplementedError} from "../../errors";
 import {FrameIdentifier, FrameIdentifiers} from "../frameIdentifiers";
 import {Guards, NumberUtils} from "../../utils";
 
@@ -159,9 +159,19 @@ export class Id3v2FrameHeader {
                     break;
                 }
 
+                for (let i = 4; i < 8; i++) {
+                    if (data.get(i) >= 128) {
+                        throw new CorruptFileError("Invalid ID3v2.4 frame size");
+                    }
+                }
                 frameSize = SyncData.toUint(data.subarray(4, 4));
                 flags = data.subarray(8, 2).toUshort();
                 break;
+        }
+
+        // Some players use nonstandard names, but binary data may be the start of the audio.
+        if (/[^\x20-\x7E]/.test(rawFrameId)) {
+            throw new CorruptFileError("Invalid ID3v2 frame identifier");
         }
 
         return new Id3v2FrameHeader(frameId, flags, frameSize);
@@ -187,7 +197,7 @@ export class Id3v2FrameHeader {
      */
     public set flags(value: Id3v2FrameFlags) {
         if (NumberUtils.hasFlag(value, (Id3v2FrameFlags.Compression | Id3v2FrameFlags.Encryption))) {
-            throw new Error("Argument invalid: Encryption and compression are not supported");
+            throw new NotImplementedError("Encryption and compression are not supported");
         }
         this._flags = value;
     }

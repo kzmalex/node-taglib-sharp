@@ -14,9 +14,10 @@ import UniqueFileIdentifierFrame from "../../src/id3v2/frames/uniqueFileIdentifi
 import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
 import UnsynchronizedLyricsFrame from "../../src/id3v2/frames/unsynchronizedLyricsFrame";
 import {ByteVector, StringType} from "../../src/byteVector";
+import {UnsafeTagWriteError} from "../../src/errors";
 import {File, ReadStyle} from "../../src/file";
 import {FrameClassType} from "../../src/id3v2/frames/frame";
-import {Id3v2FrameFlags} from "../../src/id3v2/frames/frameHeader";
+import {Id3v2FrameFlags, Id3v2FrameHeader} from "../../src/id3v2/frames/frameHeader";
 import {FrameIdentifier, FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
 import {Id3v2TagHeader, Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
 import {IPicture} from "../../src/picture";
@@ -141,6 +142,23 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
     }
 
     @test
+    public fromData_frameAfterPadding_preventsDiscardingFrame() {
+        // Arrange
+        const frame = PlayCountFrame.fromEmpty().render(4);
+        const data = ByteVector.concatenate(
+            getTestTagHeader(4, Id3v2TagHeaderFlags.None, frame.length + 4),
+            ByteVector.fromSize(4),
+            frame
+        );
+
+        // Act
+        const tag = Id3v2Tag.fromData(data);
+
+        // Assert
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
     public fromData_extendedHeader() {
         // Arrange
         const frame1 = PlayCountFrame.fromEmpty().render(4);
@@ -224,6 +242,37 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
         // Assert
         assert.isOk(output);
         assert.strictEqual(output.tagTypes, TagTypes.Id3v2);
+    }
+
+    @test
+    public fromFileStart_frameExceedsTag_doesNotReadAudioAsTagData() {
+        // Arrange
+        const tagSize = 1024;
+        const header = getTestTagHeader(4, Id3v2TagHeaderFlags.None, tagSize);
+        const frame = new Id3v2FrameHeader(FrameIdentifiers.TIT2, Id3v2FrameFlags.None, tagSize);
+        const file = TestFile.getFile(ByteVector.concatenate(header, frame.render(4), ByteVector.fromSize(tagSize)));
+
+        // Act
+        const tag = Id3v2Tag.fromFileStart(file, 0, ReadStyle.None);
+
+        // Assert
+        assert.isAtMost(file.position, header.length + tagSize);
+        assert.throws(() => tag.render(), UnsafeTagWriteError);
+    }
+
+    @test
+    public fromFileStart_frameReadFails_propagatesReadError() {
+        // Arrange
+        const header = getTestTagHeader(4, Id3v2TagHeaderFlags.None, 1024);
+        const frame = new Id3v2FrameHeader(FrameIdentifiers.PCNT, Id3v2FrameFlags.None, 4);
+        const blocks = [header, frame.render(4)];
+        const file = TypeMoq.Mock.ofType<File>();
+        file.setup((f) => f.length).returns(() => header.length + 1024);
+        file.setup((f) => f.readBlock(header.length)).returns(() => blocks.shift());
+        file.setup((f) => f.readBlock(frame.frameSize)).throws(new Error("Read failed"));
+
+        // Act / Assert
+        assert.throws(() => Id3v2Tag.fromFileStart(file.object, 0, ReadStyle.None), /Read failed/);
     }
 
     @test
@@ -1957,6 +2006,31 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
         );
 
         Testers.bvEqual(output, expected);
+    }
+
+    @test
+    public render_forceDefaultVersion_preservesV4TagWithFooter() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.flags = Id3v2TagHeaderFlags.FooterPresent;
+        tag.title = "Original";
+        const data = tag.render();
+        const originalVersion = Id3v2Settings.defaultVersion;
+        const originalForce = Id3v2Settings.forceDefaultVersion;
+        try {
+            Id3v2Settings.defaultVersion = 3;
+            Id3v2Settings.forceDefaultVersion = true;
+
+            // Act
+            const output = Id3v2Tag.fromData(data).render();
+
+            // Assert
+            Testers.bvEqual(output, data);
+        } finally {
+            Id3v2Settings.defaultVersion = originalVersion;
+            Id3v2Settings.forceDefaultVersion = originalForce;
+        }
     }
 
     @test

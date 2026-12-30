@@ -1,7 +1,7 @@
 // BASE EXPORTS ////////////////////////////////////////////////////////////
 // Base/Support classes
 export {ByteVector, StringType} from "./byteVector";
-export {CorruptFileError, NotImplementedError} from "./errors";
+export {CorruptFileError, NotImplementedError, UnsafeTagWriteError} from "./errors";
 export {File, FileAccessMode, FileTypeConstructor, FileTypeResolver, ReadStyle} from "./file";
 export {IDisposable, ILazy} from "./interfaces";
 export {IFileAbstraction, LocalFileAbstraction} from "./fileAbstraction";

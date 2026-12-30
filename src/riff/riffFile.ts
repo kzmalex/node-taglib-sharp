@@ -331,7 +331,7 @@ export default class RiffFile extends File {
             const id3v2ChunkIndex = this._taggingChunkIndexes.get(TagTypes.Id3v2);
             // @TODO: Switch to fromFile and using chunk start/data length to allow lazy picture loading
             const id3v2Tag = id3v2ChunkIndex >= 0
-                ? Id3v2Tag.fromData((<RiffChunk> this._rawChunks[id3v2ChunkIndex]).data)
+                ? Id3v2Tag.fromData((<RiffChunk> this._rawChunks[id3v2ChunkIndex]).data, this)
                 : undefined;
 
             // 3) Info tag

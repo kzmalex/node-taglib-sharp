@@ -33,12 +33,12 @@ export default class Id3v2Settings {
 
     /**
      * Gets the default version to use when creating new tags.
-     * If {@link forceDefaultEncoding} is `true` then all tags will be rendered with this version.
+     * If {@link forceDefaultVersion} is `true`, this version also applies to existing tags without a footer.
      */
     public static get defaultVersion(): number { return Id3v2Settings._defaultVersion; }
     /**
      * Sets the default version to use when creating new tags.
-     * If {@link forceDefaultEncoding} is `true` then all tags will be rendered with this version.
+     * If {@link forceDefaultVersion} is `true`, this version also applies to existing tags without a footer.
      * @param value ID3v2 version to use. Must be 2, 3, or 4. The default for this library is 3
      */
     public static set defaultVersion(value: number) {

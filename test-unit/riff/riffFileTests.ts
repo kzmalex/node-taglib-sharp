@@ -15,9 +15,12 @@ import WaveFileSettings from "../../src/riff/waveFileSettings";
 import {default as TestFile, TestFileAbstraction} from "../utilities/testFile";
 import {default as Resources} from "./resources";
 import {ByteVector, StringType} from "../../src/byteVector";
+import {UnsafeTagWriteError} from "../../src/errors";
 import {FileAccessMode, ReadStyle} from "../../src/file";
 import {IFileAbstraction} from "../../src/fileAbstraction";
-import {Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
+import {FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
+import {Id3v2FrameFlags, Id3v2FrameHeader} from "../../src/id3v2/frames/frameHeader";
+import {Id3v2TagHeader, Id3v2TagHeaderFlags} from "../../src/id3v2/id3v2TagHeader";
 import {TagTypes} from "../../src/tag";
 import {Testers} from "../utilities/testers";
 
@@ -762,6 +765,31 @@ import {Testers} from "../utilities/testers";
         assert.strictEqual(file.tag.tagTypes, TagTypes.None);
         assert.strictEqual((<RiffTags> file.tag).tags.length, 0);
         assert.isTrue(file.tag.isEmpty);
+    }
+
+    @test
+    public save_waveWithTruncatedId3v2Frame_preventsWrite() {
+        // Arrange
+        const frame = new Id3v2FrameHeader(FrameIdentifiers.TIT2, Id3v2FrameFlags.None, 20);
+        const truncatedFrame = ByteVector.concatenate(frame.render(4), StringType.Latin1, 0x41);
+        const header = new Id3v2TagHeader();
+        header.majorVersion = 4;
+        header.tagSize = truncatedFrame.length;
+        const id3 = RiffChunk.fromData("id3 ", ByteVector.concatenate(header.render(), truncatedFrame));
+        const bytes = Riff_RiffFileTests.getFileBytes(ByteVector.concatenate(
+            ByteVector.fromString("WAVE", StringType.UTF8),
+            Resources.getWaveFormatBlock(),
+            Resources.getDataChunk(),
+            id3.render()
+        ));
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new RiffFile(source, ReadStyle.Average);
+
+        // Act / Assert
+        assert.isFalse(file.isWritable);
+        file.tag.title = "Changed";
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
     }
 
     @test

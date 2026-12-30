@@ -1,4 +1,5 @@
 import {ByteVector} from "./byteVector";
+import {UnsafeTagWriteError} from "./errors";
 import {IFileAbstraction, LocalFileAbstraction} from "./fileAbstraction";
 import {IDisposable} from "./interfaces";
 import {Properties} from "./properties";
@@ -95,6 +96,7 @@ export abstract class File implements IDisposable {
     private _fileStream: IStream;
     private _tagTypesOnDisk: TagTypes = TagTypes.None;
     private _corruptionReasons: string[] = [];
+    private _unsafeTagWriteError: UnsafeTagWriteError;
     private _mimeType: string;
 
     // #endregion
@@ -509,7 +511,12 @@ export abstract class File implements IDisposable {
      * Mark the current instance as corrupt. NOTE: Not intended to be used outside of this library.
      * @param reason Reason why this file is considered to be corrupt
      */
-    public markAsCorrupt(reason: string): void {
+    public markAsCorrupt(reason: string | UnsafeTagWriteError): void {
+        if (reason instanceof UnsafeTagWriteError) {
+            this._unsafeTagWriteError = reason;
+            this._corruptionReasons.push(reason.message);
+            return;
+        }
         this._corruptionReasons.push(reason);
     }
 
@@ -672,6 +679,9 @@ export abstract class File implements IDisposable {
      * Prepares to save the file. This must be called at the beginning of every File.save() method.
      */
     protected preSave(): void {
+        if (this._unsafeTagWriteError) {
+            throw this._unsafeTagWriteError;
+        }
         if (!this.isWritable) {
             throw new Error("Invalid operation: file is not writable");
         }

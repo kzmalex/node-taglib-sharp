@@ -765,6 +765,28 @@ import {Picture} from "../../src";
     }
 
     @test
+    public save_notEnoughSpaceForPaddingHeader_usesStandardPadding() {
+        // Arrange
+        const xiphTag = XiphComment.fromEmpty();
+        xiphTag.title = "Dreams";
+        const xiphBlock = FlacBlock.fromData(FlacBlockType.XiphComment, xiphTag.render(false));
+        const fileBytes = Flac_File_ConstructorTests.getBasicFile([xiphBlock]);
+        const testAbstraction = TestFile.getFileAbstraction(fileBytes);
+        const file = new FlacFile(testAbstraction, ReadStyle.None);
+        file.tag.xiphComment.title = "Dream";
+
+        // Act
+        file.save();
+
+        // Assert
+        xiphTag.title = "Dream";
+        const updatedBlock = FlacBlock.fromData(FlacBlockType.XiphComment, xiphTag.render(false));
+        const paddingBlock = FlacBlock.fromData(FlacBlockType.Padding, ByteVector.fromSize(1024));
+        const expectedBytes = Flac_File_ConstructorTests.getBasicFile([updatedBlock, paddingBlock]);
+        Testers.bvEqual(testAbstraction.allBytes, expectedBytes);
+    }
+
+    @test
     public save_hasTagsOriginally_newBlocksBigger() {
         // Arrange
         const fileBytes = Flac_File_ConstructorTests.getCompleteFile();

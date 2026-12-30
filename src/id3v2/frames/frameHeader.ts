@@ -1,3 +1,4 @@
+import Id3v2Settings from "../id3v2Settings";
 import SyncData from "../syncData";
 import {ByteVector, StringType} from "../../byteVector";
 import {CorruptFileError, NotImplementedError} from "../../errors";
@@ -62,6 +63,8 @@ export class Id3v2FrameHeader {
     private _flags: Id3v2FrameFlags;
     private _frameId: FrameIdentifier;
     private _frameSize: number;
+    private _rawFrameId: string;
+    private _rawVersion: number;
 
     /**
      * Constructs and initializes a new instance by processing the data for the frame header.
@@ -174,7 +177,10 @@ export class Id3v2FrameHeader {
             throw new CorruptFileError("Invalid ID3v2 frame identifier");
         }
 
-        return new Id3v2FrameHeader(frameId, flags, frameSize);
+        const header = new Id3v2FrameHeader(frameId, flags, frameSize);
+        header._rawFrameId = rawFrameId;
+        header._rawVersion = version;
+        return header;
     }
 
     /**
@@ -211,7 +217,11 @@ export class Id3v2FrameHeader {
      */
     public set frameId(value: FrameIdentifier) {
         Guards.truthy(value, "value");
-        this._frameId = value;
+        if (this._frameId !== value) {
+            this._frameId = value;
+            this._rawFrameId = undefined;
+            this._rawVersion = undefined;
+        }
     }
 
     /**
@@ -241,6 +251,27 @@ export class Id3v2FrameHeader {
     }
 
     /**
+     * Gets whether the original frame identifier can be used when rendering the current instance.
+     * @param version Version of ID3v2 to use when encoding the current instance.
+     * @internal
+     */
+    public canRenderOriginalId(version: number): boolean {
+        return this._rawVersion === version && !Id3v2Settings.strictFrameForVersion;
+    }
+
+    /**
+     * Creates a blank frame header with the same identifier as the current instance,
+     * including the identifier and version read from disk.
+     * @internal
+     */
+    public createHeaderForCopy(): Id3v2FrameHeader {
+        const header = Id3v2FrameHeader.fromFrameIdentifier(this._frameId);
+        header._rawFrameId = this._rawFrameId;
+        header._rawVersion = this._rawVersion;
+        return header;
+    }
+
+    /**
      * Renders the current instance, encoded in a specified ID3v2 version.
      * @param version Version of ID3v2 to use when encoding the current instance.
      */
@@ -248,8 +279,11 @@ export class Id3v2FrameHeader {
         Guards.byte(version, "version");
         Guards.betweenInclusive(version, 2, 4, "version");
 
-        // Start by rendering the frame identifier
-        const byteVectors = [this._frameId.render(version)];
+        // Some players use identifiers from a different ID3v2 version.
+        const frameId = this.canRenderOriginalId(version)
+            ? ByteVector.fromString(this._rawFrameId, StringType.Latin1)
+            : this._frameId.render(version);
+        const byteVectors = [frameId];
 
         switch (version) {
             case 2:

@@ -14,7 +14,7 @@ import UniqueFileIdentifierFrame from "../../src/id3v2/frames/uniqueFileIdentifi
 import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
 import UnsynchronizedLyricsFrame from "../../src/id3v2/frames/unsynchronizedLyricsFrame";
 import {ByteVector, StringType} from "../../src/byteVector";
-import {UnsafeTagWriteError} from "../../src/errors";
+import {NotSupportedError, UnsafeTagWriteError} from "../../src/errors";
 import {File, ReadStyle} from "../../src/file";
 import {FrameClassType} from "../../src/id3v2/frames/frame";
 import {Id3v2FrameFlags, Id3v2FrameHeader} from "../../src/id3v2/frames/frameHeader";
@@ -1605,6 +1605,22 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
     }
 
     @test
+    public copyTo_sameVersion_preservesOriginalFrameIdentifiers() {
+        // Arrange
+        const frames = getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1));
+        const source = Id3v2Tag.fromData(getTestV3Tag(frames));
+        const target = Id3v2Tag.fromEmpty();
+        target.version = 3;
+
+        // Act
+        source.copyTo(target, true);
+        const output = target.render();
+
+        // Assert
+        Testers.bvEqual(output.subarray(Id3v2Settings.headerSize, frames.length), frames);
+    }
+
+    @test
     public copyTo_noOverwrite() {
         // Arrange
         const source = Id3v2Tag.fromEmpty();
@@ -2030,6 +2046,70 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
         } finally {
             Id3v2Settings.defaultVersion = originalVersion;
             Id3v2Settings.forceDefaultVersion = originalForce;
+        }
+    }
+
+    @test
+    public render_forceDefaultVersion_convertsOriginalReleaseYearToV4() {
+        // Arrange
+        const frame = getTestV3Frame("TORY", StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1));
+        const data = getTestV3Tag(frame);
+        const originalVersion = Id3v2Settings.defaultVersion;
+        const originalForce = Id3v2Settings.forceDefaultVersion;
+        try {
+            Id3v2Settings.defaultVersion = 4;
+            Id3v2Settings.forceDefaultVersion = true;
+
+            // Act
+            const output = Id3v2Tag.fromData(data).render();
+
+            // Assert
+            assert.strictEqual(output.get(3), 4);
+            const expected = ByteVector.concatenate(
+                ByteVector.fromString("TDOR", StringType.Latin1),
+                SyncData.fromUint(5), 0x00, 0x00,
+                StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1)
+            );
+            Testers.bvEqual(output.subarray(Id3v2Settings.headerSize, expected.length), expected);
+        } finally {
+            Id3v2Settings.defaultVersion = originalVersion;
+            Id3v2Settings.forceDefaultVersion = originalForce;
+        }
+    }
+
+    @test
+    public render_v3_preservesExistingV4TextFrames() {
+        // Arrange
+        const data = getTestV3Tag(
+            getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1)),
+            getTestV3Frame("TSOT", StringType.Latin1, ByteVector.fromString("Dawn", StringType.Latin1)),
+            getTestV3Frame("TDOR", StringType.Latin1, ByteVector.fromString("2007", StringType.Latin1)),
+            getTestV3Frame("TDRC", StringType.Latin1, ByteVector.fromString("2020-07-14", StringType.Latin1))
+        );
+        const tag = Id3v2Tag.fromData(data);
+
+        // Act
+        const output = tag.render();
+
+        // Assert
+        Testers.bvEqual(output, data);
+        assert.strictEqual(Id3v2Tag.fromData(output).titleSort, "Dawn");
+    }
+
+    @test
+    public render_v3_existingV4Frame_disallowedViaSettings() {
+        // Arrange
+        const frame = getTestV3Frame("TMOO", StringType.Latin1, ByteVector.fromString("Calm", StringType.Latin1));
+        const data = getTestV3Tag(frame);
+        const tag = Id3v2Tag.fromData(data);
+        const originalSetting = Id3v2Settings.strictFrameForVersion;
+        Id3v2Settings.strictFrameForVersion = true;
+
+        try {
+            // Act / Assert
+            assert.throws(() => tag.render(), NotSupportedError);
+        } finally {
+            Id3v2Settings.strictFrameForVersion = originalSetting;
         }
     }
 

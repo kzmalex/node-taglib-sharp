@@ -294,7 +294,8 @@ export class TextInformationFrame extends Frame {
 
     /** @inheritDoc */
     public clone(): Frame {
-        const frame = TextInformationFrame.fromIdentifier(this.frameId, this._encoding);
+        const frame = new TextInformationFrame(this.header.createHeaderForCopy());
+        frame._encoding = this._encoding;
         frame._textFields = this._textFields?.slice();
         if (this._rawData) {
             frame._rawData = this._rawData.toByteVector();
@@ -312,7 +313,7 @@ export class TextInformationFrame extends Frame {
     public render(version: number): ByteVector {
         Guards.byte(version, "version");
 
-        if (version !== 3 || this.frameId !== FrameIdentifiers.TDRC) {
+        if (version !== 3 || this.frameId !== FrameIdentifiers.TDRC || this.header.canRenderOriginalId(version)) {
             return super.render(version);
         }
 

@@ -388,6 +388,123 @@ const getTestFrame = (): TextInformationFrame => {
         Testers.bvEqual(output, data);
     }
 
+    @test
+    public render_afterReadingV3Artists_preservesNullSeparatedNames() {
+        // Arrange
+        const header = new Id3v2FrameHeader(FrameIdentifiers.TPE1);
+        const artists = ByteVector.fromString("Alice\x00Bob", StringType.Latin1);
+        header.frameSize = 1 + artists.length;
+        const data = ByteVector.concatenate(header.render(3), StringType.Latin1, artists);
+        const frame = TextInformationFrame.fromRawData(data, 3);
+        const _ = frame.text; // Force a read
+
+        // Act
+        const output = frame.render(3);
+
+        // Assert
+        Testers.bvEqual(output, data);
+    }
+
+    @test
+    public render_textChanged_writesNewText() {
+        // Arrange
+        const frame = getTestFrame();
+        frame.text = ["Updated"];
+
+        // Act
+        const output = frame.render(4);
+
+        // Assert
+        assert.deepStrictEqual(TextInformationFrame.fromRawData(output, 4).text, ["Updated"]);
+    }
+
+    @test
+    public render_encodingChanged_writesTextInNewEncoding() {
+        // Arrange
+        const frame = getTestFrame();
+        frame.textEncoding = StringType.UTF16BE;
+
+        // Act
+        const output = frame.render(4);
+
+        // Assert
+        const saved = TextInformationFrame.fromRawData(output, 4);
+        assert.strictEqual(saved.textEncoding, StringType.UTF16BE);
+        assert.deepStrictEqual(saved.text, ["foo", "bar"]);
+    }
+
+    @test
+    public render_forceDefaultEncoding_preservesNullSeparatedV3Genres() {
+        // Arrange
+        const header = new Id3v2FrameHeader(FrameIdentifiers.TCON);
+        const genres = ByteVector.fromString("Rock\x00Pop/Rock", StringType.Latin1);
+        header.frameSize = 1 + genres.length;
+        const data = ByteVector.concatenate(header.render(3), StringType.Latin1, genres);
+        const frame = TextInformationFrame.fromRawData(data, 3);
+        const originalSetting = Id3v2Settings.forceDefaultEncoding;
+        try {
+            Id3v2Settings.forceDefaultEncoding = true;
+
+            // Act
+            const output = frame.render(3);
+
+            // Assert
+            const expected = ByteVector.concatenate(
+                StringType.UTF16,
+                ByteVector.fromString("Rock", StringType.UTF16),
+                ByteVector.getTextDelimiter(StringType.UTF16),
+                ByteVector.fromString("Pop/Rock", StringType.UTF16)
+            );
+            Testers.bvEqual(output.subarray(Id3v2FrameHeader.getSize(3)), expected);
+        } finally {
+            Id3v2Settings.forceDefaultEncoding = originalSetting;
+        }
+    }
+
+    @test
+    public render_encodingChanged_preservesUtf16ValuesWithOneByteOrderMark() {
+        // Arrange
+        const header = new Id3v2FrameHeader(FrameIdentifiers.TXXX);
+        const fields = ByteVector.concatenate(
+            ByteVector.getTextDelimiter(StringType.UTF16),
+            ByteVector.fromString("First\x00Second", StringType.UTF16)
+        );
+        header.frameSize = 1 + fields.length;
+        const data = ByteVector.concatenate(header.render(4), StringType.UTF16, fields);
+        const frame = TextInformationFrame.fromRawData(data, 4);
+        frame.textEncoding = StringType.UTF8;
+
+        // Act
+        const output = frame.render(4);
+
+        // Assert
+        const expected = ByteVector.concatenate(
+            StringType.UTF8,
+            ByteVector.fromString("\x00First\x00Second", StringType.UTF8)
+        );
+        Testers.bvEqual(output.subarray(Id3v2FrameHeader.getSize(4)), expected);
+    }
+
+    @test
+    public render_forceDefaultEncoding_convertsUnreadFrame() {
+        // Arrange
+        const frame = getTestFrame();
+        const originalSetting = Id3v2Settings.forceDefaultEncoding;
+        try {
+            Id3v2Settings.forceDefaultEncoding = true;
+
+            // Act
+            const output = frame.render(4);
+
+            // Assert
+            const saved = TextInformationFrame.fromRawData(output, 4);
+            assert.strictEqual(saved.textEncoding, Id3v2Settings.defaultEncoding);
+            assert.deepStrictEqual(saved.text, ["foo", "bar"]);
+        } finally {
+            Id3v2Settings.forceDefaultEncoding = originalSetting;
+        }
+    }
+
     // @TODO: Test for render version not same as input w/o read forces a read
 
     @test

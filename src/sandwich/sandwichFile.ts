@@ -140,16 +140,15 @@ export default abstract class SandwichFile extends File implements ISandwichFile
     /** @inheritDoc */
     public save(): void {
         this.preSave();
-        this.mode = FileAccessMode.Write;
 
+        // A picture may not be read until rendering. Finish both tags before writing either one.
+        const endTagBytes = this.endTag.render();
+        const startTagBytes = this.startTag.render();
+
+        this.mode = FileAccessMode.Write;
         try {
-            // Render the end tag and store it at the end of the file
-            const endTagBytes = this.endTag.render();
             const endBytesToRemove = this.length - this._mediaEndPosition;
             this.insert(endTagBytes, this._mediaEndPosition, endBytesToRemove);
-
-            // Render the start tag and store it at the start of the file
-            const startTagBytes = this.startTag.render();
             this.insert(startTagBytes, 0, this._mediaStartPosition);
 
             // Calculate the new media start and end positions

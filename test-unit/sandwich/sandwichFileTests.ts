@@ -10,7 +10,7 @@ import SandwichFile from "../../src/sandwich/sandwichFile";
 import StartTag from "../../src/sandwich/startTag";
 import {default as TestFile} from "../utilities/testFile";
 import UnknownFrame from "../../src/id3v2/frames/unknownFrame";
-import {ByteVector} from "../../src/byteVector";
+import {ByteVector, StringType} from "../../src/byteVector";
 import {UnsafeTagWriteError} from "../../src/errors";
 import {FrameIdentifiers} from "../../src/id3v2/frameIdentifiers";
 import {IFileAbstraction} from "../../src/fileAbstraction";
@@ -406,6 +406,28 @@ import {Testers} from "../utilities/testers";
         const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
 
         // Act / Assert
+        assert.throws(() => file.save(), UnsafeTagWriteError);
+        Testers.bvEqual(source.allBytes, bytes);
+    }
+
+    @test
+    public save_missingPictureDescriptionDelimiter_preservesBothTags() {
+        // Arrange
+        const startTag = Id3v2Tag.fromEmpty();
+        startTag.title = "Original";
+        const picture = ByteVector.concatenate(
+            StringType.Latin1, ByteVector.fromString("image/jpeg", StringType.Latin1), 0x00, 0x03, 0xFF, 0xD8, 0xFF
+        );
+        startTag.addFrame(UnknownFrame.fromData(FrameIdentifiers.APIC, picture));
+        const endTag = Id3v1Tag.fromEmpty();
+        endTag.title = "Original";
+        const bytes = ByteVector.concatenate(startTag.render(), ByteVector.fromSize(100), endTag.render());
+        const source = TestFile.getFileAbstraction(bytes.toByteVector());
+        const file = new TestSandwichFile(source, ReadStyle.None, this.testMapping, TagTypes.None);
+
+        // Act / Assert
+        assert.strictEqual(file.getTag(TagTypes.Id3v2, false).title, "Original");
+        file.getTag(TagTypes.Id3v1, false).title = "Changed";
         assert.throws(() => file.save(), UnsafeTagWriteError);
         Testers.bvEqual(source.allBytes, bytes);
     }

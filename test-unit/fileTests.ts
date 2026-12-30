@@ -505,6 +505,46 @@ import {Testers} from "./utilities/testers";
     }
 
     @test
+    public insert_growingByOneByteMovesDataInBlocks() {
+        const testAction = (f: TestFile, data: ByteVector) => {
+            const prefix = ByteVector.fromByte(0x01);
+            const expected = ByteVector.concatenate(prefix, data);
+            f.mode = FileAccessMode.Write;
+            const stream = <TestStream> f.stream;
+            const read = stream.read.bind(stream);
+            let reads = 0;
+            stream.read = (buffer, offset, length) => {
+                reads++;
+                return read(buffer, offset, length);
+            };
+
+            f.insert(prefix, 0);
+
+            Testers.bvEqual(stream.data, expected);
+            assert.isAtMost(reads, Math.ceil(this.length3 / File.bufferSize));
+        };
+        this.testWithMemoryStream(testAction, this.length3);
+    }
+
+    @test
+    public insert_shortReadsAndWritesPreserveRemainingData() {
+        const testAction = (f: TestFile, data: ByteVector) => {
+            const expected = ByteVector.concatenate(this.pattern3, data.subarray(3));
+            f.mode = FileAccessMode.Write;
+            const stream = <TestStream> f.stream;
+            const read = stream.read.bind(stream);
+            const write = stream.write.bind(stream);
+            stream.read = (buffer, offset, length) => read(buffer, offset, Math.min(3, length));
+            stream.write = (buffer, offset, length) => write(buffer, offset, Math.min(2, length));
+
+            f.insert(this.pattern3, 0, 3);
+
+            Testers.bvEqual(stream.data, expected);
+        };
+        this.testWithMemoryStream(testAction, 15);
+    }
+
+    @test
     public markAsCorrupt_fileBecomesCorrupt() {
         const testAction = (f: TestFile) => {
             // Act
@@ -637,6 +677,18 @@ import {Testers} from "./utilities/testers";
     }
 
     @test
+    public removeBlock_incompleteReadDoesNotTruncateFile() {
+        const testAction = (f: TestFile) => {
+            f.mode = FileAccessMode.Write;
+            f.stream.read = () => 0;
+
+            assert.throws(() => f.removeBlock(0, 2));
+            assert.strictEqual(f.length, 10);
+        };
+        this.testWithMemoryStream(testAction, 10);
+    }
+
+    @test
     public seek_closedAccess() {
         const testAction = (f: TestFile) => {
             // Arrange - get the test stream
@@ -666,6 +718,17 @@ import {Testers} from "./utilities/testers";
 
             // Assert
             assert.strictEqual(stream.position, 5);
+        };
+        this.testWithMemoryStream(testAction, 10);
+    }
+
+    @test
+    public writeBlock_stalledWriteThrows() {
+        const testAction = (f: TestFile) => {
+            f.mode = FileAccessMode.Write;
+            f.stream.write = () => 0;
+
+            assert.throws(() => f.writeBlock(this.pattern1));
         };
         this.testWithMemoryStream(testAction, 10);
     }

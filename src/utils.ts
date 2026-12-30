@@ -1,5 +1,6 @@
 import * as Path from "path";
 import {ByteVector} from "./byteVector";
+import {IStream} from "./stream";
 
 export class Guards {
     private static readonly MAX_LONG = BigInt("9223372036854775807");
@@ -153,6 +154,28 @@ export class FileUtils {
         }
 
         return ext.toLowerCase();
+    }
+
+    public static readExactly(stream: IStream, buffer: Uint8Array, length: number = buffer.length): void {
+        let offset = 0;
+        while (offset < length) {
+            const count = stream.read(buffer, offset, length - offset);
+            if (count === 0) {
+                throw new Error("Unexpected end of stream");
+            }
+            offset += count;
+        }
+    }
+
+    public static writeAll(stream: IStream, buffer: ByteVector | Uint8Array, offset: number, length: number): void {
+        let written = 0;
+        while (written < length) {
+            const count = stream.write(buffer, offset + written, length - written);
+            if (count === 0) {
+                throw new Error("Could not write to the stream");
+            }
+            written += count;
+        }
     }
 }
 

@@ -502,6 +502,18 @@ const assert = Chai.assert;
     }
 
     @test
+    public fromInternalStream_shortReadsReturnAllRemainingBytes() {
+        const stream = new TestStream(ByteVector.fromByteArray([1, 2, 3, 4, 5, 6]), false);
+        stream.position = 1;
+        const read = stream.read.bind(stream);
+        stream.read = (buffer, offset, length) => read(buffer, offset, Math.min(2, length));
+
+        const bv = ByteVector.fromInternalStream(stream);
+
+        ByteVector_ConstructorTests.equalContents(bv, [2, 3, 4, 5, 6]);
+    }
+
+    @test
     public fromLong_badValues() {
         // Arrange, Act, Assert
         Testers.testTruthy((v: bigint) => { ByteVector.fromLong(v); });

@@ -473,7 +473,7 @@ export abstract class File implements IDisposable {
 
         // Step 1: Write the number of bytes to replace
         if (replace > 0) {
-            this._fileStream.write(data, 0, replace);
+            FileUtils.writeAll(this._fileStream, data, 0, replace);
         }
 
         // Step 2: Resize the file to fit all the new bytes
@@ -481,27 +481,28 @@ export abstract class File implements IDisposable {
         this._fileStream.setLength(this._fileStream.length + bytesToAdd);
 
         // Step 3: Shuffle bytes to the end
-        const bufferSize = Math.min(bytesToAdd, File.BUFFER_SIZE * 1024);
-        const buffer = new Uint8Array(bufferSize);
         const stopShufflingIndex = start + replace + bytesToAdd;
+        const bytesToShuffle = Math.max(0, this._fileStream.length - stopShufflingIndex);
+        const bufferSize = Math.min(bytesToShuffle, File.BUFFER_SIZE * 1024);
+        const buffer = new Uint8Array(bufferSize);
         let shuffleIndex = this._fileStream.length;
         while (shuffleIndex > stopShufflingIndex) {
             const bytesToReplace = Math.min(shuffleIndex - stopShufflingIndex, bufferSize);
 
             // Fill up the buffer
             this._fileStream.seek(shuffleIndex - bytesToReplace - bytesToAdd, SeekOrigin.Begin);
-            this._fileStream.read(buffer, 0, bytesToReplace);
+            FileUtils.readExactly(this._fileStream, buffer, bytesToReplace);
 
             // Write the buffer back
             this._fileStream.seek(shuffleIndex - bytesToReplace, SeekOrigin.Begin);
-            this._fileStream.write(buffer, 0, bytesToReplace);
+            FileUtils.writeAll(this._fileStream, buffer, 0, bytesToReplace);
 
             shuffleIndex -= bytesToReplace;
         }
 
         // Step 4: Write the remainder of the data
         this._fileStream.seek(start + replace, SeekOrigin.Begin);
-        this._fileStream.write(data, replace, data.length - replace);
+        FileUtils.writeAll(this._fileStream, data, replace, data.length - replace);
     }
 
     /**
@@ -528,17 +529,10 @@ export abstract class File implements IDisposable {
 
         this.mode = FileAccessMode.Read;
 
-        const buffer = new Uint8Array(length);
-        let count = 0;
-        let read = 0;
-        let needed = length;
-        do {
-            count = this._fileStream.read(buffer, read, needed);
-            read += count;
-            needed -= count;
-        } while (needed > 0 && count !== 0);
-
-        return ByteVector.fromByteArray(buffer, read);
+        const available = Math.max(0, this._fileStream.length - this._fileStream.position);
+        const buffer = new Uint8Array(Math.min(length, available));
+        FileUtils.readExactly(this._fileStream, buffer);
+        return ByteVector.fromByteArray(buffer);
     }
 
     /**
@@ -667,7 +661,7 @@ export abstract class File implements IDisposable {
 
         this.mode = FileAccessMode.Write;
 
-        this._fileStream.write(data, 0, data.length);
+        FileUtils.writeAll(this._fileStream, data, 0, data.length);
     }
 
     // #endregion

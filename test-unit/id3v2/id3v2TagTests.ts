@@ -1896,6 +1896,40 @@ const getTestV3Tag = (... frames: ByteVector[]): ByteVector => {
     }
 
     @test
+    public render_v4_preservesMusicianCreditsAfterChangingPerformersAndReadingRoles() {
+        // Arrange
+        const credits = TextInformationFrame.fromIdentifier(FrameIdentifiers.TMCL, StringType.Latin1);
+        credits.text = ["guitar", "alice,bob"];
+        const frame = credits.render(4);
+        const header = getTestTagHeader(4, Id3v2TagHeaderFlags.None, frame.length);
+        const tag = Id3v2Tag.fromData(ByteVector.concatenate(header, frame));
+
+        // Act
+        tag.performers = ["alice"];
+        const roles = tag.performersRole;
+        const output = tag.render();
+
+        // Assert
+        assert.deepStrictEqual(roles, ["guitar"]);
+        Testers.bvEqual(output.subarray(Id3v2Settings.headerSize, frame.length), frame);
+    }
+
+    @test
+    public render_v4_preservesSharedPerformerRoles() {
+        // Arrange
+        const tag = Id3v2Tag.fromEmpty();
+        tag.version = 4;
+        tag.performers = ["Alice", "Bob, Jr."];
+
+        // Act
+        tag.performersRole = ["guitar", "piano; guitar"];
+        const output = Id3v2Tag.fromData(tag.render());
+
+        // Assert
+        assert.deepStrictEqual(output.performersRole, ["guitar", "piano; guitar"]);
+    }
+
+    @test
     public render_v4_noFooter() {
         // Arrange
         const tag = Id3v2Tag.fromEmpty();

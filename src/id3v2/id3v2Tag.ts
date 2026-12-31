@@ -30,7 +30,6 @@ export default class Id3v2Tag extends Tag {
     private _extendedHeader: Id3v2ExtendedHeader;
     private _frameList: Frame[] = [];
     private _header: Id3v2TagHeader;
-    private _performersRole: string[];
     private _writeError: UnsafeTagWriteError;
 
     // #region Constructors
@@ -309,12 +308,7 @@ export default class Id3v2Tag extends Tag {
      * @inheritDoc
      * @remarks Stored in the `TPE1` frame
      */
-    set performers(value: string[]) {
-        this.setTextFrame(FrameIdentifiers.TPE1, ...value);
-
-        // Reset the performer roles
-        this._performersRole = [];
-    }
+    set performers(value: string[]) { this.setTextFrame(FrameIdentifiers.TPE1, ...value); }
 
     /**
      * @inheritDoc
@@ -332,69 +326,61 @@ export default class Id3v2Tag extends Tag {
      * @remarks Stored in the `TMCL` frame
      */
     get performersRole(): string[] {
-        // Use the temporary storage if it exists
-        if (this._performersRole !== undefined && this._performersRole.length > 0) {
-            return this._performersRole;
-        }
-
-        // If there aren't any performers, just return a blank list
-        if (this.performers === undefined || this.performers.length === 0) {
+        const performers = this.performers;
+        if (performers.length === 0) {
             return [];
         }
 
-        // We're going to basically flip the format of the TMCL frame.
-        // TMCL frames look like:
-        //   [ "instrument", "artist1,artist2", ... ]
-        // We want:
-        //   { "artist1": ["instrument", ...], "artist2": ["instrument", ...], ...}
-        const frameData = this.getTextAsArray(FrameIdentifiers.TMCL);
+        // TMCL can credit musicians who are not listed in TPE1. Only rebuild it when roles are assigned.
+        const roles = new Map<string, string[]>();
+        for (const performer of performers) {
+            roles.set(performer, []);
+        }
 
-        // Initialize the map with all the known performers
-        const map = this.performers.reduce((accum: Map<string, string[]>, performer: string) => {
-            accum.set(performer, []);
-            return accum;
-        }, new Map<string, string[]>())
-
-        for (let i = 0; i + 1 < frameData.length; i += 2) {
-            const instrument = frameData[i];
-            const performers = frameData[i + 1];
-            if (!instrument || !performers) {
+        const credits = this.getTextAsArray(FrameIdentifiers.TMCL);
+        for (let i = 0; i + 1 < credits.length; i += 2) {
+            const instrument = credits[i];
+            const musicians = credits[i + 1];
+            if (!instrument || !musicians) {
                 continue;
             }
 
-            const performersList = performers.split(",");
-            for (const performer of performersList) {
-                if (!map.has(performer)) {
-                    // Skip unknown performers
-                    continue;
-                }
-
-                map.get(performer).push(instrument);
-            }
-        }
-
-        // Collapse the instrument lists and return that
-        // this._performersRole = Array.from(map.values())
-        //     .map((e: string[]) => e.length > 0 ? e.join("; ") : undefined);
-        const performersRole = []
-        for (const roles of map.values()) {
-            if (roles.length > 0) {
-                performersRole.push(roles.join('; '))
+            if (roles.has(musicians)) {
+                roles.get(musicians).push(instrument);
             } else {
-                performersRole.push(undefined)
+                for (const name of musicians.split(",")) {
+                    roles.get(name.trim())?.push(instrument);
+                }
             }
         }
-        this._performersRole = performersRole
-        return this._performersRole;
+
+        return performers.map((performer) => roles.get(performer).join("; ") || undefined);
     }
     /**
      * @inheritDoc
      * @remarks Stored in the `TMCL` frame
      */
     set performersRole(value: string[]) {
-        // TODO: We should really just write this out to the frame instead of this temporary storage
+        const performers = this.performers;
+        const credits: string[] = [];
+        for (let i = 0; i < performers.length; i++) {
+            const roles = value?.[i];
+            if (!roles) {
+                continue;
+            }
+
+            for (const role of roles.split(";")) {
+                const instrument = role.trim();
+                if (instrument) {
+                    credits.push(instrument, performers[i]);
+                }
+            }
+        }
+
         this.removeFrames(FrameIdentifiers.TMCL);
-        this._performersRole = value ? value.slice(0) : [];
+        if (credits.length > 0) {
+            this.setTextFrame(FrameIdentifiers.TMCL, ...credits);
+        }
     }
 
     /**
@@ -1163,44 +1149,6 @@ export default class Id3v2Tag extends Tag {
         if (this._writeError) {
             throw this._writeError;
         }
-
-        // Convert the performers role to the TMCL frame
-        let performersRoleList: string[] = [];
-        if (this._performersRole) {
-            const map: {[key: string]: string} = {};
-            for (let i = 0; i < this._performersRole.length; i++) {
-                const instruments = this._performersRole[i];
-                if (!instruments) {
-                    continue;
-                }
-
-                const instrumentList = instruments.split(";");
-                for (const instrument of instrumentList) {
-                    const inst = instrument.trim();
-
-                    if (i < this.performers.length) {
-                        const perf = this.performers[i];
-                        if (inst in map) {
-                            map[inst] += ", " + perf;
-                        } else {
-                            map[inst] = perf;
-                        }
-                    }
-                }
-            }
-
-            // Convert dictionary to string
-            performersRoleList = new Array<string>(Object.keys(map).length * 2);
-            for (const key in map) {
-                if (!map.hasOwnProperty(key)) {
-                    continue;
-                }
-                performersRoleList.push(key);
-                performersRoleList.push(map[key]);
-            }
-        }
-
-        this.setTextFrame(FrameIdentifiers.TMCL, ...performersRoleList);
 
         // We need to render the "tag data" first so that we have to correct size to render in the
         // tag's header. The "tag data" (everything that is included in Header.tagSize) includes

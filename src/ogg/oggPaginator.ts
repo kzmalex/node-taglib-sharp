@@ -12,6 +12,7 @@ export default class OggPaginator {
     private readonly _packets: ByteVector[] = [];
     private _codec: IOggCodec;
     private _firstPageHeader: OggPageHeader;
+    private _lastPacketComplete: boolean;
     private _pagesRead: number = 0;
 
     /**
@@ -28,6 +29,7 @@ export default class OggPaginator {
      */
     public addPage(page: OggPage): void {
         this._pagesRead++;
+        this._lastPacketComplete = page.header.lastPacketComplete;
 
         if (!this._firstPageHeader) {
             this._firstPageHeader = page.header;
@@ -81,7 +83,7 @@ export default class OggPaginator {
         if (count > 0) {
             let totalLacingBytes = 0;
             for (let i = 0; i < packets.length; i++) {
-                totalLacingBytes += OggPaginator.getLacingValueLength(packets, i);
+                totalLacingBytes += this.getLacingValueLength(packets, i);
             }
 
             lacingPerPage = Math.min(Math.floor(totalLacingBytes / count + 1), lacingPerPage);
@@ -92,7 +94,7 @@ export default class OggPaginator {
         let firstPacketContinued = false;
 
         while (packets.length > 0) {
-            const packetBytes = OggPaginator.getLacingValueLength(packets, 0);
+            const packetBytes = this.getLacingValueLength(packets, 0);
             const remaining = lacingPerPage - lacingBytesUsed;
             const wholePacket = packetBytes <= remaining;
             if (wholePacket) {
@@ -109,6 +111,7 @@ export default class OggPaginator {
                     firstHeader,
                     index,
                     firstPacketContinued ? OggPageFlags.FirstPacketContinued : OggPageFlags.None);
+                header.lastPacketComplete = wholePacket && (packets.length > 0 || this._lastPacketComplete);
                 pages.push(OggPage.fromPackets(header, pagePackets));
 
                 pagePackets = [];
@@ -124,6 +127,7 @@ export default class OggPaginator {
                 firstHeader.streamSerialNumber,
                 index,
                 firstPacketContinued ? OggPageFlags.FirstPacketContinued : OggPageFlags.None);
+            header.lastPacketComplete = this._lastPacketComplete;
             pages.push(OggPage.fromPackets(header, pagePackets));
             index++;
             count--;
@@ -143,8 +147,9 @@ export default class OggPaginator {
         this._codec.writeCommentPacket(this._packets, comment);
     }
 
-    private static getLacingValueLength(packets: ByteVector[], index: number): number {
-        const size = packets[index].length;
-        return Math.floor(size / 0xff) + ((index + 1 < packets.length || size % 0xff > 0) ? 1 : 0);
+    private getLacingValueLength(packets: ByteVector[], index: number): number {
+        // The last packet may continue on a page outside the ones being rewritten.
+        const complete = index + 1 < packets.length || this._lastPacketComplete;
+        return Math.floor(packets[index].length / 0xff) + (complete ? 1 : 0);
     }
 }

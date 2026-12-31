@@ -1,3 +1,4 @@
+import * as fs from "fs";
 import {assert} from "chai";
 import {suite, test} from "@testdeck/mocha";
 
@@ -45,6 +46,26 @@ import {StandardFileTests, TestTagLevel} from "./utilities/standardFileTests";
     public testCorruptionResistance() {
         StandardFileTests.testCorruptionResistance(TestConstants.getCorruptFilePath("corrupt.ogg"));
         StandardFileTests.testCorruptionResistance(TestConstants.getCorruptFilePath("corruptMissingFlag.ogg"));
+    }
+
+    @test
+    public save_extraCommentPage_updatesAudioPageNumberAndChecksum() {
+        const tmpFilePath = TestConstants.getTempFilePath(Ogg_Vorbis_FileTests.tmpFileName);
+        StandardFileTests.performTestWithTmpFile(Ogg_Vorbis_FileTests.sampleFilePath, tmpFilePath, () => {
+            const file = File.createFromPath(tmpFilePath);
+            try {
+                file.tag.comment = "x".repeat(65536);
+                file.save();
+            } finally {
+                file.dispose();
+            }
+
+            // The extra comment page moves the sample's last audio page from 10 to 11.
+            const data = fs.readFileSync(tmpFilePath);
+            const lastPage = data.lastIndexOf("OggS");
+            assert.strictEqual(data.readUInt32LE(lastPage + 18), 11);
+            assert.strictEqual(data.readUInt32LE(lastPage + 22), 0x7ded9160);
+        });
     }
 
     @test

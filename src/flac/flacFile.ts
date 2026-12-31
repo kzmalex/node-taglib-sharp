@@ -158,11 +158,11 @@ export default class FlacFile extends File implements ISandwichFile {
 
             // Step 4) Add padding block as necessary
             let paddingLength: number;
-            if (metadataBytes.length < oldMetadataLength) {
-                // Case 1: New metadata blocks are smaller than old ones. Use remaining space as padding
+            if (metadataBytes.length + FlacBlock.HEADER_SIZE <= oldMetadataLength) {
+                // Case 1: Use the remaining space as padding, even if only the header fits
                 paddingLength = oldMetadataLength - metadataBytes.length - FlacBlock.HEADER_SIZE;
             } else {
-                // Case 2: New metadata block is bigger than (or equal to) old ones. Add standard padding
+                // Case 2: Not enough space for a padding block header. Add standard padding
                 // @TODO: Allow configuring padding length
                 paddingLength = 1024;
             }

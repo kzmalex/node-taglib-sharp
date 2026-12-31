@@ -69,6 +69,29 @@ import {StandardFileTests, TestTagLevel} from "./utilities/standardFileTests";
     }
 
     @test
+    public save_commentEndsOnSegmentBoundary_preservesContinuedComment() {
+        const tmpFilePath = TestConstants.getTempFilePath(Ogg_Vorbis_FileTests.tmpFileName);
+        StandardFileTests.performTestWithTmpFile(Ogg_Vorbis_FileTests.sampleFilePath, tmpFilePath, () => {
+            // With this sample's 353 bytes of overhead, the terminator fills the second comment page.
+            const comment = "x".repeat((252 + 251) * 255 - 353);
+            const file = File.createFromPath(tmpFilePath);
+            try {
+                file.tag.comment = comment;
+                file.save();
+            } finally {
+                file.dispose();
+            }
+
+            const saved = File.createFromPath(tmpFilePath);
+            try {
+                assert.strictEqual(saved.tag.comment, comment);
+            } finally {
+                saved.dispose();
+            }
+        });
+    }
+
+    @test
     public writeStandardTags() {
         const tmpFilePath = TestConstants.getTempFilePath(Ogg_Vorbis_FileTests.tmpFileName);
         StandardFileTests.writeStandardTags(Ogg_Vorbis_FileTests.sampleFilePath, tmpFilePath, TestTagLevel.Medium);

@@ -195,10 +195,14 @@ export class OggPageHeader {
     public get flags(): OggPageFlags { return this._flags; }
 
     /**
-     * Gets whether the final packet is continued on the next page. If `true`, the final
-     * packet is complete and not continued on the next page.
+     * Gets whether the final packet ends on this page.
      */
     public get lastPacketComplete(): boolean { return this._lastPacketComplete; }
+    /**
+     * Sets whether the final packet ends on this page.
+     * @internal
+     */
+    public set lastPacketComplete(value: boolean) { this._lastPacketComplete = value; }
 
     /**
      * Gets the sizes for the packets in the page described by the current instance.
@@ -241,7 +245,7 @@ export class OggPageHeader {
             const quot = Math.floor(ps / 255);
             const rem = ps % 255;
             accum.push(ByteVector.fromSize(quot, 0xFF));
-            if (i < this._packetSizes.length - 1 || rem !== 0) {
+            if (i < this._packetSizes.length - 1 || this._lastPacketComplete || rem !== 0) {
                 accum.push(rem);
             }
 
